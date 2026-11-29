@@ -1,5 +1,5 @@
 {
-  "version": "20261129075726",
+  "version": "20261129085607",
   "files": {
     "app/bot.php": "61402824c3b603549b7e61f832c114e608e1e72ab78326291e881196b4ee6484",
     "app/cleanup.flag": "6294eb7eb827d85a346aa68d7549895a57d9529287c67c04dbfa491dd8612216",
@@ -12,7 +12,7 @@
     "app/lib.php": "4624cf40c076e9951f01ff922c0a4cc7843b0be71f4798a447c2bc7270229227",
     "app/secrets-move.flag": "d15d7ff8a85f89600e977f794b77df6faa96868b00785c635b68396326feaa0e",
     "app/tick.php": "660550463edadb2c8f0e6d3b7d8572c015d74ea56e14da978cbdc92c5fa05697",
-    "app/vault-sync.php": "6990b4f3cf06f521994af423a0af04da42319b00386d04dabbd8555c347924ac",
+    "app/vault-sync.php": "8c403eac76bdff4fe87993b051c822f0de2894fc043cf39dce428dc28486ec87",
     "public_html/index.php": "c704f3cf59916ebba53ce53ece00db162fc354f3c36067af285bb27545bbeab8",
     "public_html/run.php": "a5fa3f6bef2aa840b536b459bc26626f1d1bf125a4429928ffae643e59d4e63b",
     "public_html/status.php": "77ea27034d5b1bbf4b4fc86d66444e656dd59a14aeb0e2d0cfb62a1b306235a4"

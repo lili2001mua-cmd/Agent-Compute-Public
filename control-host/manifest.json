@@ -1,5 +1,5 @@
 {
-  "version": "20261129075723",
+  "version": "20261129085605",
   "files": {
     "app/ai-routing.php": "ab10eb5e042186fc81f67b31507ae9b126f873956da2e0f5677a60e89692f94b",
     "app/ai-vault.php": "1007ae7e6f0379e3f8ff2e9885425536fa0d7b7687f85a401657a295511ae3c2",
@@ -11,7 +11,7 @@
     "app/github_migrate.php": "2096cf7e2dda677c52fe4eaf275d971e90b981467c3fdff8778e93643107a2c5",
     "app/hub_gate.php": "110e9ff91e9e1cc21e258ef17c97670cbb37a8eb46634fddc15dea95c9b4dd19",
     "app/infra.php": "ebe539af91f90492805f6ae4146ae4ede7421262acc89f81aa28401bbdcc621c",
-    "app/lib.php": "20041fa53f55dc1614b6687acc0a20d3d71fd01791d0ee960f3d1f77029025da",
+    "app/lib.php": "cad279572923af6f18a43a1c2e7980640cb835825ac3b6b8e11dc48c2e048dde",
     "app/primary_anchor.php": "dbdefcc6d5fe2d4e193e7ef55abcd55b4a646f7cd4a42ab1a915a1bd08bd3403",
     "app/projects.php": "8e480f6faeca9f17a46cb36e677c8dd5f8d073f944359a4ac8a077e4448921f5",
     "app/reports.php": "b2be6da1ee9fa7737b25c92ce39768fed2254433eb8542c91cde12069ea20508",
@@ -20,11 +20,11 @@
     "app/sizes.php": "d232cbc82ad116e64549d464fefd4ea6170c0c79b69ce5ed5f91f375214619d8",
     "app/tick.php": "3f1ad3d698fcab512bf86b68d514912066976cffcee80f45843d6c2b1b399592",
     "app/toggle.php": "dfcdb8a12a8a67041a22b9ab4f6da08a145adf6e40ce5f9f04e57441b4cf9983",
-    "app/vault-sync.php": "6990b4f3cf06f521994af423a0af04da42319b00386d04dabbd8555c347924ac",
+    "app/vault-sync.php": "8c403eac76bdff4fe87993b051c822f0de2894fc043cf39dce428dc28486ec87",
     "public_html/api.php": "72c0872f7e828244881f1d2f1d0b650cf6a4572eb7886e03edbb81cd9a12755b",
     "public_html/index.php": "4fa8f7581553f6668fd73ae1a0f6baa8c208ad0ba03dc9ec6c230653649cfc85",
     "public_html/runner.php": "a8795b0cd7b00b73167c323072aceaad2d606a9b643b1dfa0a22348acdddb982",
     "public_html/status.php": "d84273b4bc592ef993f236b4e3a7e269efe35cc3d01fc671fd09c804ea4b4c37",
-    "var/control.log": "b53bba333ae9b94f5e3ea4b9ef67038204f968026bea911af2fa2b78feb4efb1"
+    "var/control.log": null
   }
 }

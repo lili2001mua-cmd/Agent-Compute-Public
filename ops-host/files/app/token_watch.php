@@ -121,7 +121,7 @@ function ops_token_watch_tick(?callable $probeFn = null, ?callable $notifyFn = n
         $tok = is_string($tok) ? trim($tok) : '';
         $mtime = (int) (@filemtime($path) ?: 0);
 
-        if (!preg_match('/^(github_pat_|ghp_|ghs_)[A-Za-z0-9_]{20,}$/', $tok)) {
+        if (!preg_match('/^(github_pat_|ghp_|ghs_|v1\.)[A-Za-z0-9_.\-]{20,}$/', $tok)) {
             $tokensOut[$name] = ['state' => 'unreadable', 'http' => 0, 'days_left' => null, 'expires_utc' => null, 'source' => 'none'];
             continue;
         }

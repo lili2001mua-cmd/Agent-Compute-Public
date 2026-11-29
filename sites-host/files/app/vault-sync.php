@@ -103,8 +103,11 @@ if (!function_exists('hv_app_refresh_if_needed')) {
             $mintFn = $mintFn ?? 'hv_app_mint_http';
             $res = $mintFn($jwt, $instId);
             $tok = (string) ($res['token'] ?? '');
-            if (($res['http'] ?? 0) !== 201 || !preg_match('/^(ghs_|github_pat_|ghp_)[A-Za-z0-9_]{20,}$/', $tok)) {
+            if (($res['http'] ?? 0) !== 201) {
                 return 'app-mint-http-' . (int) ($res['http'] ?? 0);
+            }
+            if (!preg_match('/^(ghs_|github_pat_|ghp_|v1\.)[A-Za-z0-9_.\-]{20,}$/', $tok)) {
+                return 'app-mint-bad-tok-len-' . strlen($tok);
             }
 
             $body = "<?php\n// auto-minted by app/vault-sync.php from GitHub App installation — do not edit manually\nreturn " . var_export($tok, true) . ";\n";
@@ -235,7 +238,7 @@ if (!function_exists('hv_sync')) {
             foreach ($map as $key => $file) {
                 $t = @include $dir . '/' . $file;
                 $t = is_string($t) ? trim($t) : '';
-                if (!preg_match('/^(github_pat_|ghp_|ghs_)[A-Za-z0-9_]{20,}$/', $t)) { $state = "unreadable $file"; continue; }
+                if (!preg_match('/^(github_pat_|ghp_|ghs_|v1\.)[A-Za-z0-9_.\-]{20,}$/', $t)) { $state = "unreadable $file"; continue; }
                 $out[$key] = $t;
             }
         }
