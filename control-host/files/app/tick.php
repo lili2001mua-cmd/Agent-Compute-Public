@@ -12,6 +12,7 @@ ctl_json_write('vault.json', ['state' => $vault, 'at' => time(),   // state only
     'dir' => @is_dir($vd), 'file' => @is_file($vf), 'readable' => @is_readable($vf)]);
 ctl_json_write('last-tick.json', ['at' => time()]);   // age shown by public_html/status.php (v64)
 if (!ctl_secrets_loaded()) { ctl_json_write('status.json', ['at' => time(), 'error' => 'secrets missing (vault: ' . $vault . ')']); return; }
+try { ctl_app_key_raw(); } catch (Throwable $e) { ctl_log('app key cache: ' . substr($e->getMessage(), 0, 120)); }
 
 $lock = fopen(ctl_var('tick.lock'), 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) return;

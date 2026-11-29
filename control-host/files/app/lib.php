@@ -168,19 +168,67 @@ function rawurlencode_path(string $p): string {
     return implode('/', array_map('rawurlencode', explode('/', $p)));
 }
 
+const CTL_APP_KEY_PATH = 'Sys.registry/tg-host-read-key.secret';
+const CTL_APP_KEY_LABEL = 'my-control-app/v1';
+
+/**
+ * Universal app key derived from the holding's private repo door key (same pattern as ops-host bus_keys()).
+ * Any phone or tablet running the official release APK signs requests with this derived key and connects
+ * immediately without manual per-device registration in secrets.php, while still enforcing HMAC-SHA256 + replay guard.
+ */
+function ctl_app_key_raw(?string $overrideDoorKey = null): ?string {
+    $door = $overrideDoorKey !== null ? trim($overrideDoorKey) : '';
+    if ($door === '') {
+        $cache = ctl_var('app-door-key.json');
+        $c = @json_decode((string) @file_get_contents($cache), true);
+        if (is_array($c) && ($c['at'] ?? 0) > time() - 3600 && is_string($c['k'] ?? null)) {
+            $door = trim($c['k']);
+        } else {
+            $raw = gh_file(CTL_APP_KEY_PATH);
+            if ($raw !== null && strlen(trim($raw)) >= 16) {
+                $door = trim($raw);
+                @file_put_contents($cache . '.tmp', json_encode(['k' => $door, 'at' => time()]), LOCK_EX);
+                @chmod($cache . '.tmp', 0600);
+                @rename($cache . '.tmp', $cache);
+            } elseif (is_array($c) && is_string($c['k'] ?? null)) {
+                $door = trim($c['k']);
+            }
+        }
+    }
+    if (strlen($door) < 16) return null;
+    return hash_hmac('sha256', CTL_APP_KEY_LABEL, $door, true);
+}
+
 /** Verify a signed request. Signature = hex HMAC-SHA256(key, "op\nts\nnonce\nsha256(body)"). */
-function ctl_auth(string $op, string $body): ?string {
+function ctl_auth(string $op, string $body, ?string $overrideDoorKey = null): ?string {
     $dev = (string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? '');
     $ts = (int) ($_SERVER['HTTP_X_HC_TS'] ?? 0);
     $nonce = (string) ($_SERVER['HTTP_X_HC_NONCE'] ?? '');
     $sig = (string) ($_SERVER['HTTP_X_HC_SIG'] ?? '');
-    $keys = DEVICE_KEYS;
-    if (!isset($keys[$dev]) || !preg_match('/^[A-Za-z0-9_-]{16,64}$/', $nonce)) return 'bad device or nonce';
+    if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/', $dev) || !preg_match('/^[A-Za-z0-9_-]{16,64}$/', $nonce)) {
+        return 'bad device or nonce';
+    }
     if (abs(time() - $ts) > CTL_SKEW) return 'clock skew';
-    $key = base64_decode($keys[$dev], true);
-    if ($key === false || strlen($key) < 32) return 'bad key on host';
-    $want = hash_hmac('sha256', $op . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body), $key);
-    if (!hash_equals($want, strtolower($sig))) return 'bad signature';
+    $payload = $op . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body);
+    $sigLower = strtolower($sig);
+
+    $matched = false;
+    $keys = defined('DEVICE_KEYS') && is_array(DEVICE_KEYS) ? DEVICE_KEYS : [];
+    if (isset($keys[$dev])) {
+        $key = base64_decode((string) $keys[$dev], true);
+        if ($key !== false && strlen($key) >= 32 && hash_equals(hash_hmac('sha256', $payload, $key), $sigLower)) {
+            $matched = true;
+        }
+    }
+    if (!$matched) {
+        $appKey = ctl_app_key_raw($overrideDoorKey);
+        if ($appKey !== null && hash_equals(hash_hmac('sha256', $payload, $appKey), $sigLower)) {
+            $matched = true;
+        }
+    }
+    if (!$matched) {
+        return isset($keys[$dev]) ? 'bad signature' : 'bad device or nonce';
+    }
     // replay guard: each nonce once within the skew window
     $lock = fopen(ctl_var('nonces.lock'), 'c'); flock($lock, LOCK_EX);
     $seen = ctl_json_read('nonces.json', []);
