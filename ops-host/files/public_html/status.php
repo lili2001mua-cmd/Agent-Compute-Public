@@ -34,5 +34,10 @@ echo json_encode([
         return ['ready' => (bool) ($m['capsule_ready'] ?? false), 'files_count' => (int) ($m['files_count'] ?? 0),
                 'bytes' => (int) ($m['capsule_bytes'] ?? 0), 'updated_utc' => $m['updated_utc'] ?? null, 'reason' => $m['reason'] ?? null];
     })(),
+    'token_watch' => (function () {
+        $x = @json_decode((string) @file_get_contents(ops_var('token-watch.json')), true);
+        if (!is_array($x)) return null;
+        return ['checked_utc' => $x['checked_utc'] ?? null, 'warn_days' => $x['warn_days'] ?? 10, 'tokens' => $x['tokens'] ?? []];
+    })(),
     'routines' => $rows,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);

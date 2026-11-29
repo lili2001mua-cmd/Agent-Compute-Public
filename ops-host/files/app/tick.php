@@ -89,6 +89,10 @@ ops_guard_clock_tick();
 require_once __DIR__ . '/vault_capsule.php';
 ops_vault_capsule_tick();
 
+// Automatic 90-day GitHub token rotation & health monitor (app/token_watch.php, 1405-09-08).
+require_once __DIR__ . '/token_watch.php';
+ops_token_watch_tick();
+
 // chain-bus relay (app/bus.php, 1405-08-13): the long tick polls the private repo's chain-bus branch for ~285 s so a
 // Claude session with GitHub-only network still reaches every holding host. Last in the tick, behind its own lock.
 require_once __DIR__ . '/bus.php';
