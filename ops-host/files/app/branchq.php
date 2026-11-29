@@ -11,9 +11,10 @@ require_once __DIR__ . '/stranded.php';   // ops_gh(), OPS_STRANDED_REPO
 // there); a request for them stays in the same queue and sites-host answers it, so this host simply skips it.
 const OPS_BRANCH_REPOS = ['Agent-Project-Backup', 'Gemini-Agent-Backup', 'ChatGPT-Agent-Backup'];
 const OPS_SITE_REPOS = ['stylistcrm', 'stylistdirectory'];
+require_once __DIR__ . '/vault-sync.php';
 const OPS_BRANCH_Q = 'Memory-Workflow/branch-ops/queue';
 const OPS_BRANCH_R = 'Memory-Workflow/branch-ops/results';
-const OPS_OWNER = 'lili2001mua-cmd';
+if (!defined('OPS_OWNER')) define('OPS_OWNER', hv_owner(__DIR__ . '/..'));
 
 function ops_repo_ok(string $repo): ?string {
     foreach (OPS_BRANCH_REPOS as $r) if (strcasecmp($r, $repo) === 0) return $r;

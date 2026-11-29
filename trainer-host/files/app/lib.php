@@ -34,7 +34,8 @@ function trainer_state_path(string $name): string {
 // trainer-auth/<sha256(nonce)>.json ({"exp": unix-time, ≤26 h ahead}) to a BRANCH of the public compute repo and sends
 // X-Trainer-Nonce + X-Trainer-Ref. ⛔ Only a real branch proves push access (flaw repo-auth-accepts-pull-request-refs):
 // the GitHub API must confirm it. Read-only jobs only; 20 failures / 10 min close this path.
-const TRAINER_AUTH_REPO = 'lili2001mua-cmd/Agent-Compute-Public';
+require_once __DIR__ . '/vault-sync.php';
+if (!defined('TRAINER_AUTH_REPO')) define('TRAINER_AUTH_REPO', hv_repo('Agent-Compute-Public', __DIR__ . '/..'));
 function trainer_https_get(string $url, int $timeout = 20): array {
     $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_FOLLOWLOCATION => false,

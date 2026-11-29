@@ -8,7 +8,7 @@
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/stranded.php';   // ops_gh(), ops_github_token()
 
-const OPS_GUARD_OWNER = 'lili2001mua-cmd';
+if (!defined('OPS_GUARD_OWNER')) define('OPS_GUARD_OWNER', hv_owner(__DIR__ . '/..'));
 const OPS_GUARD_REPOS = [
     'Agent-Project-Backup',
     'Gemini-Agent-Backup',

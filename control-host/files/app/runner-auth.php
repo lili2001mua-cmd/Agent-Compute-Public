@@ -2,9 +2,10 @@
 // امضای OIDC ِ گیت‌هاب‌اکشنز (RS256) برای درِ رانر (public_html/runner.php) — همان روشِ studio-host/files/app/lib.php .
 // پذیرفته فقط: مخزنِ خصوصیِ هلدینگ، شاخهٔ main ، ورک‌فلوی button-chain.yml ، audience = control.hohedoc.ir .
 // ⛔ این در هیچ رازی برنمی‌گرداند؛ فقط یک کارِ نام‌دار (درخواستِ گامِ ۳) را می‌پذیرد.
+require_once __DIR__ . '/vault-sync.php';
 const CTL_OIDC_ISS = 'https://token.actions.githubusercontent.com';
 const CTL_OIDC_AUD = 'control.hohedoc.ir';
-const CTL_RUNNER_REPO = 'lili2001mua-cmd/agent-project-backup';
+if (!defined('CTL_RUNNER_REPO')) define('CTL_RUNNER_REPO', strtolower(hv_repo('Agent-Project-Backup', __DIR__ . '/..')));
 const CTL_RUNNER_WORKFLOWS = ['button-chain.yml'];
 
 function ctl_b64url(string $s): string { return (string) base64_decode(strtr($s, '-_', '+/') . str_repeat('=', (4 - strlen($s) % 4) % 4)); }

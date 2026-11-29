@@ -82,4 +82,8 @@ require_once __DIR__ . '/germany_secrets.php';
 try { germany_secrets_tick(); } catch (Throwable $e) { ctl_log('germany secrets tick: ' . substr($e->getMessage(), 0, 200)); }   // فهرستِ زندهٔ رمزهای همهٔ زیرشاخه‌های آلمان (بی محدودیتِ open_basedir وب)
 require_once __DIR__ . '/infra.php';
 try { infra_tick(); } catch (Throwable $e) { ctl_log('infra tick: ' . substr($e->getMessage(), 0, 200)); }   // ورک‌فلوهای زمان‌دار/دستی/خاموش + فرایندها و رده‌های زنده (قفلِ ضدکهنگی)
+require_once __DIR__ . '/github_backup.php';
+try { gh_backup_tick(); } catch (Throwable $e) { ctl_log('gh backup tick: ' . substr($e->getMessage(), 0, 200)); }   // پشتیبانِ یک‌کلیکیِ اکانتِ گیت‌هاب (R15/R16)
+require_once __DIR__ . '/github_migrate.php';
+try { gh_migrate_tick(); } catch (Throwable $e) { ctl_log('gh migrate tick: ' . substr($e->getMessage(), 0, 200)); }   // انتقالِ یک‌کلیکی به اکانتِ جدیدِ گیت‌هاب (R15/R16)
 

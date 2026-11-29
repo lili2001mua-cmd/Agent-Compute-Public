@@ -31,7 +31,8 @@ function apps_secret(string $key): string {
 //     ({"exp": unix-time, ≤26 h ahead}) to any branch of the public compute repo, then sends X-Apps-Nonce + X-Apps-Ref.
 //     Only someone who can push to the holding's GitHub repo can create that file, and only the hash is public —
 //     so access follows GitHub access, not any Claude account or environment secret.
-const APPS_AUTH_REPO = 'lili2001mua-cmd/Agent-Compute-Public';
+require_once __DIR__ . '/vault-sync.php';
+if (!defined('APPS_AUTH_REPO')) define('APPS_AUTH_REPO', hv_repo('Agent-Compute-Public', __DIR__ . '/..'));
 
 function apps_key_ok(): bool {
     $f = apps_var('door-fail.json');

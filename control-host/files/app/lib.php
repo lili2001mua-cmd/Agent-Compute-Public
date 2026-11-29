@@ -8,26 +8,61 @@
 //   ../secrets.php = const DEVICE_KEYS = ['phone1' => '<base64 32-byte key shown by the app>'];
 //                   (an old const GH_TOKEN there still works, but the vault wins when both exist)
 // No Claude, Google or Telegram credential is used here. Nothing is ever sent to Claude.
+if (is_file(__DIR__ . '/vault-sync.php')) require_once __DIR__ . '/vault-sync.php';
+if (!function_exists('hv_vault_dir')) {
+    function hv_vault_dir(string $root = ''): ?string {
+        $baseRoot = $root !== '' ? (realpath($root) ?: $root) : dirname(__DIR__);
+        foreach ([dirname($baseRoot, 2), dirname($baseRoot), $baseRoot] as $base) {
+            if (@is_dir($base . '/holding-vault')) return $base . '/holding-vault';
+        }
+        return null;
+    }
+}
+if (!function_exists('hv_owner')) {
+    function hv_owner(string $root = ''): string { return 'lili2001mua-cmd'; }
+}
+if (!function_exists('hv_repo')) {
+    function hv_repo(string $repoName, string $root = ''): string { return hv_owner($root) . '/' . ltrim($repoName, '/'); }
+}
+
 const CTL_ROOT = __DIR__ . '/..';
-const CTL_REPO = 'lili2001mua-cmd/Agent-Project-Backup';   // the holding's private repo (same as ops-host)
+if (!defined('CTL_REPO')) define('CTL_REPO', hv_repo('Agent-Project-Backup', CTL_ROOT));   // dynamic owner from holding-vault/gh-app.json
 const CTL_BRANCH = 'main';
 const CTL_SKEW = 300;          // seconds a signed request may be old or early
 const CTL_CHALLENGE_TTL = 600; // second confirmation must come within 10 minutes (HANDBOOK: command life 10 min)
 
+/** Active GitHub owner (reads holding-vault/gh-app.json -> owner.conf -> var/gh-owner.txt). */
+function ctl_gh_owner(): string {
+    return hv_owner(CTL_ROOT);
+}
+
+/** Active GitHub full repo name (<owner>/<name>). */
+function ctl_gh_repo(string $name = 'Agent-Project-Backup'): string {
+    return hv_repo($name, CTL_ROOT);
+}
+
 /** Path of the holding vault file: two levels above the domain folder (/home/<user>/holding-vault/). */
 function ctl_vault_file(): string {
+    $vdir = hv_vault_dir(CTL_ROOT);
+    if ($vdir !== null) return $vdir . '/gh-write-host.php';
     $root = realpath(CTL_ROOT) ?: CTL_ROOT;
-    // home/holding-vault first; domains/holding-vault also accepted (still outside every domain, never served)
-    foreach ([dirname($root, 2), dirname($root)] as $base) {
-        $f = $base . '/holding-vault/gh-write-host.php';
-        if (@is_file($f)) return $f;
-    }
     return dirname($root, 2) . '/holding-vault/gh-write-host.php';
 }
 
-/** Cron only: copy W-HOST from the vault into var/gh-token.php when it changed. Returns a short state. */
+/** Cron only: refresh GitHub App token if configured, sync active owner, and copy W-HOST into var/gh-token.php. */
 function ctl_vault_sync(): string {
     if (PHP_SAPI !== 'cli') return 'web';
+    $vdir = hv_vault_dir(CTL_ROOT);
+    if ($vdir !== null) {
+        hv_app_refresh_if_needed($vdir);
+    }
+    $owner = hv_owner(CTL_ROOT);
+    $ownerDst = ctl_var('gh-owner.txt');
+    if (!is_file($ownerDst) || trim((string) @file_get_contents($ownerDst)) !== $owner) {
+        file_put_contents($ownerDst . '.tmp', $owner . "\n", LOCK_EX);
+        @chmod($ownerDst . '.tmp', 0600);
+        rename($ownerDst . '.tmp', $ownerDst);
+    }
     $f = ctl_vault_file();
     if (!is_readable($f)) return 'vault missing';
     $t = include $f;

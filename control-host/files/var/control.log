@@ -1,0 +1,8 @@
+2026-11-29T07:57:03+00:00 anchor-register device=phone-primary
+2026-11-29T07:57:04+00:00 github-backup ready id=bkp001 owner=old-owner-test repos=2 bytes=1301
+2026-11-29T07:57:04+00:00 github-migrate-execute id=4846a6810663 from=lili2001mua-cmd to=new-owner-2026
+2026-11-29T07:57:04+00:00 github-migrate done id=4846a6810663 from=lili2001mua-cmd to=new-owner-2026 repos=2
+2026-11-29T07:57:22+00:00 anchor-register device=phone-primary
+2026-11-29T07:57:22+00:00 github-backup ready id=bkp001 owner=old-owner-test repos=2 bytes=1301
+2026-11-29T07:57:22+00:00 github-migrate-execute id=f0d34d6a15f7 from=lili2001mua-cmd to=new-owner-2026
+2026-11-29T07:57:22+00:00 github-migrate done id=f0d34d6a15f7 from=lili2001mua-cmd to=new-owner-2026 repos=2

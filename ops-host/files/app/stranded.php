@@ -5,8 +5,9 @@
 // PR. Never merges, never closes. Runs once a day from tick.php. Token: OPS_GITHUB_TOKEN in ../secrets.php
 // (fine-grained: Contents read/write + Pull requests read/write on the holding's repos).
 require_once __DIR__ . '/lib.php';    // ops_secret()
+require_once __DIR__ . '/vault-sync.php';
 
-const OPS_STRANDED_REPO = 'lili2001mua-cmd/Agent-Project-Backup';
+if (!defined('OPS_STRANDED_REPO')) define('OPS_STRANDED_REPO', hv_repo('Agent-Project-Backup', __DIR__ . '/..'));
 const OPS_STRANDED_EXCLUDE = ['claude/intake-pool'];
 const OPS_STRANDED_HOUR = 3;          // UTC, as the retired cron ('0 3 * * *')
 

@@ -195,7 +195,8 @@ function land_mode(string $repo): string {
 }
 
 function land_tick(): void {
-    $repo = 'lili2001mua-cmd/Agent-Project-Backup';
+    require_once __DIR__ . '/vault-sync.php';
+    $repo = hv_repo('Agent-Project-Backup', __DIR__ . '/..');
     $cfg = land_config($repo);
     $mode = $cfg['mode'];
     $state = ['at' => time(), 'mode' => $mode, 'allowlist' => $cfg['allowlist'], 'sha256' => hash_file('sha256', __FILE__)];

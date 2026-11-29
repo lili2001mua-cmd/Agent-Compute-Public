@@ -175,6 +175,16 @@ if ($op === 'backup-manifest' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     [$code, $res] = backup_manifest_for_device((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''), isset($_GET['source']) ? (string) $_GET['source'] : null);
     out($code, $res);
 }
+if ($op === 'github-backup-status' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    require_once __DIR__ . '/../app/github_backup.php';
+    [$code, $res] = gh_backup_status((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''));
+    out($code, $res);
+}
+if ($op === 'github-migrate-info' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    require_once __DIR__ . '/../app/github_migrate.php';
+    [$code, $res] = gh_migrate_info((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''));
+    out($code, $res);
+}
 if ($op === 'ai-accounts-list' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     require_once __DIR__ . '/../app/ai-routing.php';
     $cat = ai_load_catalog();
@@ -429,6 +439,26 @@ if ($op === 'anchor-transfer-confirm') {
 if ($op === 'backup-chunk') {
     require_once __DIR__ . '/../app/backup_stream.php';
     [$code, $res] = backup_chunk_for_device((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''), $in);
+    out($code, $res);
+}
+if ($op === 'github-backup-start') {
+    require_once __DIR__ . '/../app/github_backup.php';
+    [$code, $res] = gh_backup_request((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''), $in);
+    out($code, $res);
+}
+if ($op === 'github-migrate-discover') {
+    require_once __DIR__ . '/../app/github_migrate.php';
+    [$code, $res] = gh_migrate_discover((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''), $in);
+    out($code, $res);
+}
+if ($op === 'github-migrate-preview') {
+    require_once __DIR__ . '/../app/github_migrate.php';
+    [$code, $res] = gh_migrate_preview((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''), $in);
+    out($code, $res);
+}
+if ($op === 'github-migrate-execute') {
+    require_once __DIR__ . '/../app/github_migrate.php';
+    [$code, $res] = gh_migrate_execute((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''), $in);
     out($code, $res);
 }
 

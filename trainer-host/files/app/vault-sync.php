@@ -132,15 +132,98 @@ if (!function_exists('hv_app_refresh_if_needed')) {
     }
 }
 
+if (!function_exists('hv_owner_valid')) {
+    function hv_owner_valid(string $s): bool {
+        return (bool) preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/', $s);
+    }
+}
+
+if (!function_exists('hv_vault_dir')) {
+    function hv_vault_dir(string $root = ''): ?string {
+        $baseRoot = $root !== '' ? (realpath($root) ?: $root) : dirname(__DIR__);
+        foreach ([dirname($baseRoot, 2), dirname($baseRoot), $baseRoot] as $base) {
+            if (@is_dir($base . '/holding-vault')) return $base . '/holding-vault';
+        }
+        return null;
+    }
+}
+
+if (!function_exists('hv_owner')) {
+    /**
+     * Single source of truth for the active GitHub account owner across all Germany-host subdomains.
+     * Priority: holding-vault/gh-app.json ("owner") -> holding-vault/owner.conf -> <root>/var/gh-owner.txt -> safe default.
+     * Never prints or logs any token.
+     */
+    function hv_owner(string $root = ''): string {
+        $env = getenv('HOLDING_GH_OWNER');
+        if (is_string($env) && hv_owner_valid(trim($env))) return trim($env);
+
+        $baseRoot = $root !== '' ? (realpath($root) ?: $root) : dirname(__DIR__);
+        $vdir = hv_vault_dir($baseRoot);
+        if ($vdir !== null) {
+            $cfg = @json_decode((string) @file_get_contents($vdir . '/gh-app.json'), true);
+            if (is_array($cfg)) {
+                $o = trim((string) ($cfg['owner'] ?? ''));
+                if (hv_owner_valid($o)) return $o;
+            }
+            $conf = @file_get_contents($vdir . '/owner.conf');
+            if (is_string($conf)) {
+                foreach (explode("\n", $conf) as $line) {
+                    $line = trim($line);
+                    if ($line === '' || str_starts_with($line, '#')) continue;
+                    if (hv_owner_valid($line)) return $line;
+                }
+            }
+        }
+
+        // Web requests under open_basedir read the CLI-synced owner file inside the domain's var/
+        $local = $baseRoot . '/var/gh-owner.txt';
+        if (@is_file($local)) {
+            $o = trim((string) @file_get_contents($local));
+            if (hv_owner_valid($o)) return $o;
+        }
+
+        // Safe transition fallback until holding-vault/gh-app.json or owner.conf is switched
+        return 'lili2001mua-cmd';
+    }
+}
+
+if (!function_exists('hv_repo')) {
+    function hv_repo(string $repoName, string $root = ''): string {
+        return hv_owner($root) . '/' . ltrim($repoName, '/');
+    }
+}
+
+if (!function_exists('hv_app_list_installations')) {
+    /** @return array{http:int, installations:array<int,array<string,mixed>>, err:?string} */
+    function hv_app_list_installations(string $jwt): array {
+        $ch = curl_init('https://api.github.com/app/installations?per_page=100');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_HTTPHEADER => [
+                'Authorization: Bearer ' . $jwt,
+                'User-Agent: holding-vault-sync/2.0',
+                'Accept: application/vnd.github+json',
+                'X-GitHub-Api-Version: 2022-11-28',
+            ],
+        ]);
+        $body = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = $body === false ? curl_error($ch) : null;
+        curl_close($ch);
+        $j = is_string($body) ? @json_decode($body, true) : null;
+        return ['http' => $code, 'installations' => is_array($j) ? $j : [], 'err' => $err];
+    }
+}
+
 if (!function_exists('hv_sync')) {
     /** @param array<string,string> $map  secret key => vault file name (gh-write-host.php / gh-read-host.php) */
     function hv_sync(string $root, array $map): string {
         if (PHP_SAPI !== 'cli') return 'web';
         $root = realpath($root) ?: $root;
-        $dir = null;
-        foreach ([dirname($root, 2), dirname($root)] as $base) {
-            if (@is_dir($base . '/holding-vault')) { $dir = $base . '/holding-vault'; break; }
-        }
+        $dir = hv_vault_dir($root);
         $state = 'ok';
         $mode = 'pat';
         $out = [];
@@ -166,7 +249,15 @@ if (!function_exists('hv_sync')) {
             }
         }
         @mkdir($root . '/var', 0700, true);
-        @file_put_contents($root . '/var/vault.json', json_encode(['state' => $state, 'mode' => $mode, 'keys' => array_keys($out), 'at' => time()]));
+        // Sync active GitHub owner into domain var/ so web requests under open_basedir always see it
+        $owner = hv_owner($root);
+        $ownerDst = $root . '/var/gh-owner.txt';
+        if (!is_file($ownerDst) || trim((string) @file_get_contents($ownerDst)) !== $owner) {
+            file_put_contents($ownerDst . '.tmp', $owner . "\n", LOCK_EX);
+            @chmod($ownerDst . '.tmp', 0600);
+            rename($ownerDst . '.tmp', $ownerDst);
+        }
+        @file_put_contents($root . '/var/vault.json', json_encode(['state' => $state, 'mode' => $mode, 'owner' => $owner, 'keys' => array_keys($out), 'at' => time()]));
         return $state;
     }
 }

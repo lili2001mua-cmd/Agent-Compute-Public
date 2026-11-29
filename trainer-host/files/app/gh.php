@@ -9,9 +9,10 @@ final class GitHub {
     private string $token;
     public string $owner;
     public string $repo;
-    public function __construct(?string $token = null, string $repo = 'lili2001mua-cmd/Agent-Project-Backup') {
+    public function __construct(?string $token = null, ?string $repo = null) {
         $this->token = $token ?? trainer_secret('GH_DISPATCH_TOKEN');
         if ($this->token === '') throw new RuntimeException('GH_DISPATCH_TOKEN missing in secrets');
+        $repo = ($repo !== null && $repo !== '') ? $repo : hv_repo('Agent-Project-Backup', __DIR__ . '/..');
         [$this->owner, $this->repo] = array_pad(explode('/', $repo, 2), 2, '');
     }
     private function req(string $method, string $path, ?array $body = null): array {

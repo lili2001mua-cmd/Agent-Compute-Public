@@ -14,7 +14,7 @@
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/stranded.php';   // ops_gh(), ops_github_token()
 
-const BUS_REPO = 'lili2001mua-cmd/Agent-Project-Backup';
+if (!defined('BUS_REPO')) define('BUS_REPO', hv_repo('Agent-Project-Backup', __DIR__ . '/..'));
 const BUS_BRANCH = 'chain-bus';
 const BUS_KEY_PATH = 'Sys.registry/tg-host-read-key.secret';
 const BUS_CHUNK = 8 * 1048576;            // raw bytes per answer chunk file

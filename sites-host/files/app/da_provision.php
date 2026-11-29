@@ -412,8 +412,9 @@ function da_execute_job(array $job, array $cfg): array {
 
         $zipFile = dh_var('tmp-stylist-' . $envType . '.zip');
         try {
+            require_once __DIR__ . '/vault-sync.php';
             $fh = fopen($zipFile, 'wb');
-            $ch = curl_init('https://api.github.com/repos/lili2001mua-cmd/stylistcrm/zipball/main');
+            $ch = curl_init('https://api.github.com/repos/' . hv_repo('stylistcrm', __DIR__ . '/..') . '/zipball/main');
             curl_setopt_array($ch, [
                 CURLOPT_FILE           => $fh,
                 CURLOPT_FOLLOWLOCATION => true,

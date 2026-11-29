@@ -10,7 +10,26 @@
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
-const REPO = 'lili2001mua-cmd/Agent-Compute-Public';
+function holding_owner(): string {
+    $env = getenv('HOLDING_GH_OWNER');
+    if (is_string($env) && preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/', trim($env))) return trim($env);
+    foreach ([dirname(__DIR__, 2) . '/holding-vault', dirname(__DIR__) . '/holding-vault'] as $vdir) {
+        $cfg = @json_decode((string) @file_get_contents($vdir . '/gh-app.json'), true);
+        if (is_array($cfg) && !empty($cfg['owner']) && preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/', (string) $cfg['owner'])) {
+            return (string) $cfg['owner'];
+        }
+        $conf = @file_get_contents($vdir . '/owner.conf');
+        if (is_string($conf)) {
+            foreach (explode("
+", $conf) as $ln) {
+                $ln = trim($ln);
+                if ($ln !== '' && $ln[0] !== '#' && preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/', $ln)) return $ln;
+            }
+        }
+    }
+    return 'lili2001mua-cmd';
+}
+define('REPO', holding_owner() . '/Agent-Compute-Public');
 const REF_FILE = __DIR__ . '/deploy-ref.txt';          // optional override of the branch
 const DEFAULT_REF = 'main';
 const BASE = __DIR__;

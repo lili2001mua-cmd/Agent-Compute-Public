@@ -30,7 +30,8 @@ function studio_secret(string $key): string {
 //     ({"exp": unix-time, ≤26 h ahead}) to any branch of the public compute repo, then sends X-Studio-Nonce + X-Studio-Ref.
 //     Only someone who can push to the holding's GitHub repo can create that file, and only the hash is public —
 //     so access follows GitHub access, not any Claude account or environment secret.
-const STUDIO_AUTH_REPO = 'lili2001mua-cmd/Agent-Compute-Public';
+require_once __DIR__ . '/vault-sync.php';
+if (!defined('STUDIO_AUTH_REPO')) define('STUDIO_AUTH_REPO', hv_repo('Agent-Compute-Public', __DIR__ . '/..'));
 
 function studio_key_ok(): bool {
     $f = studio_var('door-fail.json');
@@ -51,7 +52,7 @@ function studio_key_ok(): bool {
 // in this way may call only the jobs listed in run.php ($oidc_jobs).
 const STUDIO_OIDC_ISS = 'https://token.actions.githubusercontent.com';
 const STUDIO_OIDC_AUD = 'studio.hohedoc.ir';
-const STUDIO_OIDC_REPOS = ['lili2001mua-cmd/agent-project-backup'];
+if (!defined('STUDIO_OIDC_REPOS')) define('STUDIO_OIDC_REPOS', [strtolower(hv_repo('Agent-Project-Backup', __DIR__ . '/..'))]);
 
 function studio_b64url(string $s): string { return (string) base64_decode(strtr($s, '-_', '+/') . str_repeat('=', (4 - strlen($s) % 4) % 4)); }
 

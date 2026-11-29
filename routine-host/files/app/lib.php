@@ -6,9 +6,10 @@
 //   ../secrets.php               GITHUB_READ_TOKEN (fine-grained, Contents: Read on the private repo only)
 // TELEGRAM_BOT_TOKEN is borrowed from trainer's secret files, by the cron only (open_basedir hides siblings
 // from the web side).
+require_once __DIR__ . '/vault-sync.php';
 const R_ROOT = __DIR__ . '/..';
 const R_ALERT_CHAT = -1004359416005;     // trainer control channel — the one the user already watches
-const R_PRIVATE_REPO = 'lili2001mua-cmd/Agent-Project-Backup';
+if (!defined('R_PRIVATE_REPO')) define('R_PRIVATE_REPO', hv_repo('Agent-Project-Backup', R_ROOT));
 const R_ANTHROPIC_VERSION = '2023-06-01';
 const R_DEFAULT_BETA = 'experimental-cc-routine';
 const R_PACK_TTL = 72 * 3600;

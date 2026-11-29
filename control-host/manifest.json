@@ -1,5 +1,5 @@
 {
-  "version": "20261129071126",
+  "version": "20261129075723",
   "files": {
     "app/ai-routing.php": "ab10eb5e042186fc81f67b31507ae9b126f873956da2e0f5677a60e89692f94b",
     "app/ai-vault.php": "1007ae7e6f0379e3f8ff2e9885425536fa0d7b7687f85a401657a295511ae3c2",
@@ -7,20 +7,24 @@
     "app/board.php": "97785c5d9b3ca2e8565ef5c7c7658e2112243f7f4eb7528225eb43d56068e4c4",
     "app/button.php": "f0de76f8b3d37e338f07d475b156e89cd0d3ba46db82bc0c8e41a6eb1777e9d8",
     "app/germany_secrets.php": "487b522310fa29062702ab670b8e8c70887ea217646d4944f7ad23f94fc98411",
+    "app/github_backup.php": "ef9267baf1201a8359518b122104785ac0d822ff3c66bf6d8be99ff0908931fc",
+    "app/github_migrate.php": "2096cf7e2dda677c52fe4eaf275d971e90b981467c3fdff8778e93643107a2c5",
     "app/hub_gate.php": "110e9ff91e9e1cc21e258ef17c97670cbb37a8eb46634fddc15dea95c9b4dd19",
     "app/infra.php": "ebe539af91f90492805f6ae4146ae4ede7421262acc89f81aa28401bbdcc621c",
-    "app/lib.php": "e87d512d0b59feedc5a2ccb991bc4accf1a59de1da5524daa1208990eb20d530",
+    "app/lib.php": "20041fa53f55dc1614b6687acc0a20d3d71fd01791d0ee960f3d1f77029025da",
     "app/primary_anchor.php": "dbdefcc6d5fe2d4e193e7ef55abcd55b4a646f7cd4a42ab1a915a1bd08bd3403",
     "app/projects.php": "8e480f6faeca9f17a46cb36e677c8dd5f8d073f944359a4ac8a077e4448921f5",
     "app/reports.php": "b2be6da1ee9fa7737b25c92ce39768fed2254433eb8542c91cde12069ea20508",
-    "app/runner-auth.php": "75e766af15f079e9cd00a9581ab8b00072487863a8a44559b5c1b05282ba04bb",
+    "app/runner-auth.php": "73061cfc9d4cebc60b8daa06018c8b9c2cacd5ae93d8c644481f5f6d2adb8b10",
     "app/sessions.php": "eb4868486955dc6ab34255cae582a6f13047654435fec96be29412a26e50799f",
     "app/sizes.php": "d232cbc82ad116e64549d464fefd4ea6170c0c79b69ce5ed5f91f375214619d8",
-    "app/tick.php": "3a25b2335559cef74d41d08707595bbf4f4ceba89a8574afc5e456c5961427ee",
+    "app/tick.php": "3f1ad3d698fcab512bf86b68d514912066976cffcee80f45843d6c2b1b399592",
     "app/toggle.php": "dfcdb8a12a8a67041a22b9ab4f6da08a145adf6e40ce5f9f04e57441b4cf9983",
-    "public_html/api.php": "6f3f9162c3cc1711c33fd46c95b3c39b7f0c785ead2dd73e2a4f7b3947ad933d",
+    "app/vault-sync.php": "6990b4f3cf06f521994af423a0af04da42319b00386d04dabbd8555c347924ac",
+    "public_html/api.php": "72c0872f7e828244881f1d2f1d0b650cf6a4572eb7886e03edbb81cd9a12755b",
     "public_html/index.php": "4fa8f7581553f6668fd73ae1a0f6baa8c208ad0ba03dc9ec6c230653649cfc85",
-    "public_html/runner.php": "c4da907ed0cb279b6a6c9c76b20cd1d2cca2a74f5ac35cf0fec4aa6dea37c082",
-    "public_html/status.php": "d84273b4bc592ef993f236b4e3a7e269efe35cc3d01fc671fd09c804ea4b4c37"
+    "public_html/runner.php": "a8795b0cd7b00b73167c323072aceaad2d606a9b643b1dfa0a22348acdddb982",
+    "public_html/status.php": "d84273b4bc592ef993f236b4e3a7e269efe35cc3d01fc671fd09c804ea4b4c37",
+    "var/control.log": "b53bba333ae9b94f5e3ea4b9ef67038204f968026bea911af2fa2b78feb4efb1"
   }
 }

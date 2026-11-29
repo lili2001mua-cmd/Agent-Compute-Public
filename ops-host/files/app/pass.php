@@ -8,7 +8,7 @@
 // Entry: public_html/pass.php · client: Agent-Project-Backup Sys.scripts/lib/door_pass.py (no GitHub branch involved).
 require_once __DIR__ . '/bus.php';   // bus_keys(), bus_open() — envelope only; nothing here polls or writes a branch
 
-const PASS_REPO = 'lili2001mua-cmd/Agent-Compute-Public';
+if (!defined('PASS_REPO')) define('PASS_REPO', hv_repo('Agent-Compute-Public', __DIR__ . '/..'));
 const PASS_BRANCH = 'door-passes';
 const PASS_DIRS = ['studio-auth', 'tg-auth', 'apps-auth', 'trainer-auth'];
 

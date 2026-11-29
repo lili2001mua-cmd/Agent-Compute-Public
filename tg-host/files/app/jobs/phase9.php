@@ -11,8 +11,9 @@
 // The host then pins that SHA into deploy-ref.txt; the cron deploy.php deploys it as before (manifest still can never
 // write deploy*, secrets* or var/).
 
+require_once __DIR__ . '/../vault-sync.php';
 const TG_DEPLOY_REQ = 'Memory-Workflow/nightly-chain-independence/tg-deploy-request.json';
-const TG_DEPLOY_PUBLIC = 'lili2001mua-cmd/Agent-Compute-Public';
+if (!defined('TG_DEPLOY_PUBLIC')) define('TG_DEPLOY_PUBLIC', hv_repo('Agent-Compute-Public', __DIR__ . '/../..'));
 const TG_DEPLOY_POLL_S = 300;
 
 function tg_deploy_current(): string { return trim((string) @file_get_contents(TG_BASE . '/deploy-ref.txt')); }

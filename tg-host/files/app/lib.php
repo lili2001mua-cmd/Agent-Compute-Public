@@ -45,7 +45,8 @@ function tg_key_roles(string $key): array {
 // X-Tg-Nonce + X-Tg-Ref. ⛔ Only a real branch proves push access: raw.githubusercontent.com also serves refs/pull/N/head
 // and fork commits through this repo's URL (flaw repo-auth-accepts-pull-request-refs), so the GitHub API must confirm
 // the branch. This path grants the READ role only; admin jobs still need the admin key. 20 failures / 10 min close it.
-const TG_AUTH_REPO = 'lili2001mua-cmd/Agent-Compute-Public';
+require_once __DIR__ . '/vault-sync.php';
+if (!defined('TG_AUTH_REPO')) define('TG_AUTH_REPO', hv_repo('Agent-Compute-Public', __DIR__ . '/..'));
 function tg_https_get(string $url, int $timeout = 20): array {
     $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_FOLLOWLOCATION => false,

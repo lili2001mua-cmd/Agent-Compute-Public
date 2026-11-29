@@ -6,7 +6,8 @@
 //    re-reads and retries (never overwrites a newer file). The token is never logged.
 // Flaw rows: committee-retired-a-working-home-for-a-ghost-one · public-runner-plan-had-four-hidden-gaps
 
-const TG_REPO = 'lili2001mua-cmd/Agent-Project-Backup';
+require_once __DIR__ . '/../vault-sync.php';
+if (!defined('TG_REPO')) define('TG_REPO', hv_repo('Agent-Project-Backup', __DIR__ . '/../..'));
 const TG_REPO_ALLOW = [
     '#^Memory-Workflow/nightly-chain-independence/host-beat/tg\.json$#',
     '#^Memory-Workflow/intake-pool/state/telegram/b[0-9]{1,8}/host-[a-z0-9-]{1,40}\.json$#',

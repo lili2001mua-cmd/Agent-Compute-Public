@@ -154,7 +154,7 @@ function rt_ai_fire_process(string $processKey, string $jobId, string $runId, ar
     $defaultInstruction = !empty($extra['runbook'])
         ? "مخزن Agent-Project-Backup را از شاخهٔ main تازه کن و فایل {$extra['runbook']} را با شناسهٔ {$runId} عیناً اجرا کن."
         : "مخزن Agent-Project-Backup را از شاخهٔ main تازه کن و کارِ {$processKey} ({$jobId} · {$runId}) را طبقِ رانبوکِ مربوط اجرا کن.";
-    $basePayload = ['repo' => 'lili2001mua-cmd/Agent-Project-Backup', 'branch' => 'main', 'process' => $processKey, 'job' => $jobId, 'run_id' => $runId, 'instruction' => (string) ($extra['instruction'] ?? $defaultInstruction)] + $extra;
+    $basePayload = ['repo' => R_PRIVATE_REPO, 'branch' => 'main', 'process' => $processKey, 'job' => $jobId, 'run_id' => $runId, 'instruction' => (string) ($extra['instruction'] ?? $defaultInstruction)] + $extra;
 
     if ($mode === 'webhook' || $mode === 'api_key') {
         if (!is_array($sec) || empty($sec['url'])) {

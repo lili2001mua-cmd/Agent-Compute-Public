@@ -71,7 +71,7 @@ if ($op === 'enrich') {
     }
     $inputs = ['key' => $key, 'media_url' => $url, 'source' => $src, 'whisper_model' => $model];
     if ($urls !== '') $inputs['media_urls'] = $urls;
-    [$code, , $raw] = gh('POST', '/repos/lili2001mua-cmd/Agent-Compute-Public/actions/workflows/enrich.yml/dispatches', ['ref' => 'main', 'inputs' => $inputs]);
+    [$code, , $raw] = gh('POST', '/repos/' . ctl_gh_repo('Agent-Compute-Public') . '/actions/workflows/enrich.yml/dispatches', ['ref' => 'main', 'inputs' => $inputs]);
     ctl_log("runner enrich $key -> http=$code <- $run");
     if ($code !== 204) rout(502, ['ok' => false, 'error' => 'dispatch failed: HTTP ' . $code . ' ' . mb_substr($raw, 0, 200)]);
     rout(200, ['ok' => true, 'key' => $key]);
@@ -102,7 +102,7 @@ if ($op === 'gh-get') {
     // فقط سه مسیرِ خواندنیِ دادهٔ عمومیِ همان مخزن؛ هر چیزِ دیگر رد.
     $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
     $path = (string) ($in['path'] ?? '');
-    $base = '/repos/lili2001mua-cmd/Agent-Compute-Public/actions/';
+    $base = '/repos/' . ctl_gh_repo('Agent-Compute-Public') . '/actions/';
     $ok = preg_match('~^' . preg_quote($base, '~') . '(workflows/enrich\.yml/runs\?event=workflow_dispatch&per_page=[0-9]{1,3}&page=[0-9]{1,2}|runs/[0-9]{1,15}(/artifacts)?)$~', $path);
     if (!$ok) rout(400, ['ok' => false, 'error' => 'path not allowed']);
     [$code, $data] = gh('GET', $path);
@@ -114,9 +114,10 @@ if ($op === 'artifact') {
     $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
     $id = (int) ($in['artifact_id'] ?? 0);
     if ($id <= 0) rout(400, ['ok' => false, 'error' => 'bad artifact_id']);
-    [$c0, $meta] = gh('GET', '/repos/lili2001mua-cmd/Agent-Compute-Public/actions/artifacts/' . $id);
+    $pubRepo = ctl_gh_repo('Agent-Compute-Public');
+    [$c0, $meta] = gh('GET', '/repos/' . $pubRepo . '/actions/artifacts/' . $id);
     if ($c0 !== 200 || !preg_match('/^enriched-b[0-9]{1,8}$/', (string) ($meta['name'] ?? ''))) rout(404, ['ok' => false, 'error' => 'artifact not allowed']);
-    $ch = curl_init('https://api.github.com/repos/lili2001mua-cmd/Agent-Compute-Public/actions/artifacts/' . $id . '/zip');
+    $ch = curl_init('https://api.github.com/repos/' . $pubRepo . '/actions/artifacts/' . $id . '/zip');
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_NOBODY => false, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 25,
         CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . ctl_gh_token(), 'Accept: application/vnd.github+json', 'User-Agent: control-hohedoc']]);
     $raw = (string) curl_exec($ch); $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
