@@ -1,5 +1,5 @@
 {
-  "version": "20261129085605",
+  "version": "20261129090004",
   "files": {
     "app/ai-routing.php": "ab10eb5e042186fc81f67b31507ae9b126f873956da2e0f5677a60e89692f94b",
     "app/ai-vault.php": "1007ae7e6f0379e3f8ff2e9885425536fa0d7b7687f85a401657a295511ae3c2",
@@ -20,11 +20,10 @@
     "app/sizes.php": "d232cbc82ad116e64549d464fefd4ea6170c0c79b69ce5ed5f91f375214619d8",
     "app/tick.php": "3f1ad3d698fcab512bf86b68d514912066976cffcee80f45843d6c2b1b399592",
     "app/toggle.php": "dfcdb8a12a8a67041a22b9ab4f6da08a145adf6e40ce5f9f04e57441b4cf9983",
-    "app/vault-sync.php": "8c403eac76bdff4fe87993b051c822f0de2894fc043cf39dce428dc28486ec87",
+    "app/vault-sync.php": "dceff89ef1425f7a3daa2352e9f7d9e8e5bf765326d08fb772d0777e7aa1c6d9",
     "public_html/api.php": "72c0872f7e828244881f1d2f1d0b650cf6a4572eb7886e03edbb81cd9a12755b",
     "public_html/index.php": "4fa8f7581553f6668fd73ae1a0f6baa8c208ad0ba03dc9ec6c230653649cfc85",
     "public_html/runner.php": "a8795b0cd7b00b73167c323072aceaad2d606a9b643b1dfa0a22348acdddb982",
-    "public_html/status.php": "d84273b4bc592ef993f236b4e3a7e269efe35cc3d01fc671fd09c804ea4b4c37",
-    "var/control.log": null
+    "public_html/status.php": "d84273b4bc592ef993f236b4e3a7e269efe35cc3d01fc671fd09c804ea4b4c37"
   }
 }

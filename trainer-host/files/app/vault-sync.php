@@ -69,6 +69,7 @@ if (!function_exists('hv_app_refresh_if_needed')) {
         $cfgPath = $dir . '/gh-app.json';
         $pemPath = $dir . '/gh-app.pem';
         if (!is_file($cfgPath) || !is_file($pemPath)) return 'pat';
+        @chmod($cfgPath, 0600); @chmod($pemPath, 0600);
 
         $now = $now ?? time();
         $cfg = @json_decode((string) @file_get_contents($cfgPath), true);
