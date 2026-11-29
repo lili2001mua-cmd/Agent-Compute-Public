@@ -31,7 +31,7 @@ function ctl_vault_sync(): string {
     $f = ctl_vault_file();
     if (!is_readable($f)) return 'vault missing';
     $t = include $f;
-    if (!is_string($t) || !preg_match('/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/', trim($t))) return 'vault unreadable';
+    if (!is_string($t) || !preg_match('/^(github_pat_|ghp_|ghs_)[A-Za-z0-9_]{20,}$/', trim($t))) return 'vault unreadable';
     $t = trim($t);
     $dst = ctl_var('gh-token.php');
     $body = "<?php return '" . $t . "';\n";

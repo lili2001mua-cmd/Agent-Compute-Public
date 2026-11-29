@@ -102,6 +102,7 @@ function ops_token_watch_tick(?callable $probeFn = null, ?callable $notifyFn = n
     }
 
     $dir = $vaultDirOverride ?? ops_token_watch_vault_dir();
+    $isAppMode = ($dir !== null && is_file($dir . '/gh-app.json') && is_file($dir . '/gh-app.pem'));
     $tokensOut = [];
     $alerts = $prev['alerts'] ?? [];
     if (!is_array($alerts)) $alerts = [];
@@ -120,14 +121,16 @@ function ops_token_watch_tick(?callable $probeFn = null, ?callable $notifyFn = n
         $tok = is_string($tok) ? trim($tok) : '';
         $mtime = (int) (@filemtime($path) ?: 0);
 
-        if (!preg_match('/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/', $tok)) {
+        if (!preg_match('/^(github_pat_|ghp_|ghs_)[A-Za-z0-9_]{20,}$/', $tok)) {
             $tokensOut[$name] = ['state' => 'unreadable', 'http' => 0, 'days_left' => null, 'expires_utc' => null, 'source' => 'none'];
             continue;
         }
 
         $res = $probeFn($tok);
         $http = (int) ($res['http'] ?? 0);
-        $exp = ops_token_watch_parse_expiry($res['expires_utc'] ?? null, $mtime, $now);
+        $exp = $isAppMode
+            ? ['expires_at' => null, 'expires_utc' => null, 'days_left' => null, 'source' => 'github-app-auto']
+            : ops_token_watch_parse_expiry($res['expires_utc'] ?? null, $mtime, $now);
         $daysLeft = $exp['days_left'];
 
         if ($http === 401 || $http === 403) {
@@ -135,16 +138,16 @@ function ops_token_watch_tick(?callable $probeFn = null, ?callable $notifyFn = n
             $lastSent = (int) ($prevAlert['broken_at'] ?? 0);
             if (($now - $lastSent) >= 86400) {
                 $msg = "🚨 نگهبانِ توکنِ گیت‌هاب ({$name}): توکن نامعتبر یا منقضی شده (HTTP {$http}).\n"
-                     . "مسیرِ گاوصندوقِ هاستِ آلمان: holding-vault/{$file}\n"
-                     . "ساختِ توکنِ تازه: " . OPS_TOKEN_WATCH_GH_URL . "\n"
-                     . "پس از گذاشتن در گاوصندوق، همهٔ زیردامنه‌ها خودکار همگام می‌شوند.";
+                     . ($isAppMode
+                        ? "حالتِ GitHub App فعال است؛ نصبِ اپ روی اکانتِ گیت‌هاب و holding-vault/gh-app.json را بررسی کن."
+                        : "مسیرِ گاوصندوقِ هاستِ آلمان: holding-vault/{$file}\nساختِ توکنِ تازه: " . OPS_TOKEN_WATCH_GH_URL . "\nپس از گذاشتن در گاوصندوق، همهٔ زیردامنه‌ها خودکار همگام می‌شوند.");
                 if ($notifyFn($msg)) {
                     $prevAlert['broken_at'] = $now;
                     $prevAlert['needs_recovery'] = true;
                 }
             }
         } elseif ($http === 200) {
-            if ($daysLeft !== null && $daysLeft <= OPS_TOKEN_WATCH_WARN_DAYS) {
+            if (!$isAppMode && $daysLeft !== null && $daysLeft <= OPS_TOKEN_WATCH_WARN_DAYS) {
                 $state = 'expiring';
                 $cooldown = ($daysLeft <= 3) ? 86400 : (3 * 86400);
                 $lastSent = (int) ($prevAlert['warn_at'] ?? 0);
