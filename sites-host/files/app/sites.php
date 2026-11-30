@@ -24,6 +24,7 @@ return [
             'hub' => ['hub-de'],
         ],
         'envs' => [
+            'root' => 'https://redlilium.ir/deploy/sync.php',
             'pwa' => 'https://pwa.redlilium.ir/deploy/sync.php',
             'hub' => 'https://hub.redlilium.ir/deploy/sync.php',
             'help' => 'https://help.redlilium.ir/public/deploy/sync.php',
