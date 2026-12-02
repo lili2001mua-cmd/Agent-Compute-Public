@@ -136,6 +136,9 @@ function ops_vault_capsule_collect(): array {
         foreach (glob($subDir . '/secrets-extra*.php') ?: [] as $ex) $candidates[] = $ex;
         foreach (glob($subDir . '/var/ai-vault/*.enc') ?: [] as $enc) $candidates[] = $enc;
         foreach (glob($subDir . '/var/drive-accounts/*.json') ?: [] as $da) $candidates[] = $da;
+        foreach (glob($subDir . '/holding-vault/*') ?: [] as $hv) {
+            if (@is_file($hv) && basename($hv) !== 'master-passphrase.php') $candidates[] = $hv;
+        }
         foreach (array_unique($candidates) as $p) {
             if (!@is_file($p)) continue;
             $raw = @file_get_contents($p);
