@@ -258,16 +258,81 @@ function de_mirror_open_pdo(): ?PDO {
     return $pdo;
 }
 
-/** Run one read-only SQL query against Iran Host 1 (pwa.redlilium.ir/deploy/sync.php). */
-function de_mirror_iran_query(array $site, string $sql): array {
-    [$code, $j, $err] = dh_post($site, 'pwa', ['action' => 'query', 'ref' => 'main', 'sql' => $sql, 'files' => []]);
+/** Validate an HTTPS DNS base URL or sync.php URL and normalize to .../deploy/sync.php (pure helper). */
+function de_mirror_valid_sync_url(string $url): ?string {
+    $u = rtrim(trim($url), '/');
+    if ($u === '' || stripos($u, 'https://') !== 0) return null;
+    $host = trim((string) parse_url($u, PHP_URL_HOST), '[]');
+    if ($host === '') return null;
+    if (filter_var($host, FILTER_VALIDATE_IP) !== false && getenv('DH_ALLOW_IP_ENDPOINT') !== '1') {
+        return null;
+    }
+    if (!preg_match('/^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/', $host) && filter_var($host, FILTER_VALIDATE_IP) === false) {
+        return null;
+    }
+    return str_ends_with($u, '/sync.php') ? $u : ($u . '/deploy/sync.php');
+}
+
+/**
+ * Resolve active replication direction and dynamic HTTPS endpoints from system_cluster_config (pure helper).
+ * Ensures manual Primary/Secondary switchover in Admin is honored and promoted Server 2 is NEVER overwritten.
+ */
+function de_mirror_resolve_direction(?array $clusterRow, array $site): array {
+    $p1 = isset($site['envs']['pwa']) ? dh_endpoint($site, 'pwa') : '';
+    $p2 = isset($site['envs']['pwa-de']) ? dh_endpoint($site, 'pwa-de') : '';
+    $active = 'primary';
+    $epoch  = 1;
+    if (is_array($clusterRow)) {
+        $u1 = de_mirror_valid_sync_url((string) ($clusterRow['primary_pwa_url'] ?? ''));
+        $u2 = de_mirror_valid_sync_url((string) ($clusterRow['standby_pwa_url'] ?? ''));
+        if ($u1 !== null) $p1 = $u1;
+        if ($u2 !== null) $p2 = $u2;
+        if (($clusterRow['active_primary'] ?? 'primary') === 'standby') {
+            $active = 'standby';
+        }
+        $epoch = max(1, (int) ($clusterRow['switch_epoch'] ?? 1));
+    }
+    return [
+        'active_primary'         => $active,
+        'direction'              => $active === 'standby' ? 'standby_to_primary' : 'primary_to_standby',
+        'primary_sync_url'       => $p1,
+        'standby_sync_url'       => $p2,
+        'active_source_sync_url' => ($active === 'standby' && $p2 !== '') ? $p2 : $p1,
+        'switch_epoch'           => $epoch,
+    ];
+}
+
+/** Signed POST to any dynamic sync.php URL using the site's shared HMAC secret. */
+function de_mirror_post_url(array $site, string $syncUrl, array $payload): array {
+    if (getenv('DH_SITE_BASE')) {
+        return dh_post($site, 'pwa', $payload);
+    }
+    $payload['ts'] = time();
+    $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $sig  = hash_hmac('sha256', $body, dh_secret($site['secret']));
+    [$code, $raw, $err] = dh_http(
+        'POST',
+        $syncUrl,
+        ['Content-Type: application/json', 'X-Signature: sha256=' . $sig],
+        $body,
+        90
+    );
+    return [$code, $raw === null ? null : json_decode($raw, true), $err];
+}
+
+/** Run one read-only SQL query against Server 1 (or a dynamic override sync.php URL). */
+function de_mirror_iran_query(array $site, string $sql, ?string $overrideSyncUrl = null): array {
+    $payload = ['action' => 'query', 'ref' => 'main', 'sql' => $sql, 'files' => []];
+    [$code, $j, $err] = ($overrideSyncUrl !== null && $overrideSyncUrl !== '')
+        ? de_mirror_post_url($site, $overrideSyncUrl, $payload)
+        : dh_post($site, 'pwa', $payload);
     if ($code !== 200 || empty($j['ok']) || !is_array($j['rows'] ?? null)) {
         throw new RuntimeException('iran_query_failed http=' . $code . ' err=' . ($err ?: (string) ($j['error'] ?? 'unknown')));
     }
     return $j['rows'];
 }
 
-/** CLI-only: called every minute from tick.php. Replicates new change_log rows Iran -> Germany and audits parity. */
+/** CLI-only: called every minute from tick.php. Role-aware bidirectional change_log replicator & parity auditor. */
 function de_mirror_sync_tick(): void {
     if (PHP_SAPI !== 'cli') return;
     $t0 = microtime(true);
@@ -287,19 +352,16 @@ function de_mirror_sync_tick(): void {
         throw new RuntimeException('stylistcrm_site_missing');
     }
 
-    [$tableCols, $tablePks] = de_mirror_introspect_schema($pdo);
-    $cursor = (int) $pdo->query("SELECT COALESCE(MAX(seq), 0) FROM `change_log`")->fetchColumn();
-
-    // STY-05 گامِ ۱۲۰: قاعدهٔ خواندنِ امن (حاشیهٔ ۵ ثانیه‌ایِ پیوسته تا هیچ تراکنشِ هم‌زمانی جا نیفتد)
-    $wmRows = de_mirror_iran_query(
-        $site,
-        "SELECT MIN(seq) AS first_young, COALESCE(MAX(seq), 0) AS max_seq FROM change_log "
-        . "WHERE seq > " . (int) $cursor . " AND created_at > (NOW(6) - INTERVAL 5 SECOND)"
-    );
-    $firstYoung = $wmRows[0]['first_young'] ?? null;
-    $safeUpperClause = ($firstYoung !== null && (int) $firstYoung > 0)
-        ? (" AND seq <= " . max($cursor, (int) $firstYoung - 1))
-        : "";
+    $clusterRow = null;
+    try {
+        $qCluster = $pdo->query("SELECT active_primary, primary_pwa_url, standby_pwa_url, switch_epoch FROM `system_cluster_config` WHERE id = 1 LIMIT 1");
+        $fetched = $qCluster ? $qCluster->fetch(PDO::FETCH_ASSOC) : false;
+        if (is_array($fetched)) $clusterRow = $fetched;
+    } catch (Throwable $_) {
+        $clusterRow = null;
+    }
+    $dir = de_mirror_resolve_direction($clusterRow, $site);
+    $remoteSyncUrl = $dir['primary_sync_url'];
 
     $applied = 0;
     $upserts = 0;
@@ -307,51 +369,123 @@ function de_mirror_sync_tick(): void {
     $skipped = 0;
     $ddlNotices = is_array($prev['ddl_notices'] ?? null) ? array_slice($prev['ddl_notices'], -20) : [];
 
-    for ($page = 0; $page < DE_MIRROR_MAX_PAGES; $page++) {
-        $sql = "SELECT seq, tx_id, table_name, pk_val, op, company_id, before_json, after_json, created_at "
-             . "FROM change_log WHERE seq > " . (int) $cursor . $safeUpperClause
-             . " ORDER BY seq ASC LIMIT " . DE_MIRROR_BATCH_SIZE;
-        $rows = de_mirror_iran_query($site, $sql);
-        if (!$rows) break;
+    if ($dir['active_primary'] === 'standby') {
+        // Server 2 (local) was promoted to active Primary in Admin: replicate local change_log -> Server 1!
+        $remHeadInit = de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM change_log", $remoteSyncUrl);
+        $remoteCursor = (int) ($remHeadInit[0]['max_seq'] ?? 0);
 
-        $pdo->beginTransaction();
-        try {
-            foreach ($rows as $row) {
-                $plan = de_mirror_apply_row($pdo, $row, $tableCols, $tablePks);
-                $seq = (int) ($row['seq'] ?? 0);
-                if ($seq > $cursor) $cursor = $seq;
-                $applied++;
-                if ($plan['kind'] === 'upsert') $upserts++;
-                elseif ($plan['kind'] === 'delete') $deletes++;
-                elseif ($plan['kind'] === 'ddl') {
-                    $ddlNotices[] = [
-                        'seq'   => $seq,
-                        'table' => (string) ($row['table_name'] ?? ''),
-                        'at'    => (string) ($row['created_at'] ?? gmdate('c')),
-                    ];
-                } else {
-                    $skipped++;
-                }
+        $wmLocal = $pdo->query(
+            "SELECT MIN(seq) AS first_young FROM `change_log` "
+            . "WHERE seq > " . $remoteCursor . " AND created_at > (NOW(6) - INTERVAL 5 SECOND)"
+        )->fetch(PDO::FETCH_ASSOC);
+        $firstYoung = $wmLocal['first_young'] ?? null;
+        $safeUpperClause = ($firstYoung !== null && (int) $firstYoung > 0)
+            ? (" AND seq <= " . max($remoteCursor, (int) $firstYoung - 1))
+            : "";
+
+        for ($page = 0; $page < DE_MIRROR_MAX_PAGES; $page++) {
+            $sql = "SELECT seq, tx_id, table_name, pk_val, op, company_id, before_json, after_json, created_at "
+                 . "FROM `change_log` WHERE seq > " . (int) $remoteCursor . $safeUpperClause
+                 . " ORDER BY seq ASC LIMIT " . DE_MIRROR_BATCH_SIZE;
+            $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+            if (!$rows) break;
+
+            $batchSha = hash('sha256', json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            [$bCode, $bJson, $bErr] = de_mirror_post_url($site, $remoteSyncUrl, [
+                'action'       => 'migrate',
+                'ref'          => 'main',
+                'file'         => 'migrations/cluster_ops_14050912.php',
+                'cluster_op'   => 'apply_changelog_batch',
+                'rows'         => $rows,
+                'batch_sha256' => $batchSha,
+                'files'        => [],
+            ]);
+            if ($bCode !== 200 || empty($bJson['ok'])) {
+                throw new RuntimeException('reverse_sync_failed http=' . $bCode . ' err=' . ($bErr ?: (string) ($bJson['error'] ?? 'unknown')));
             }
-            $pdo->commit();
-        } catch (Throwable $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
-            throw $e;
+            $applied += (int) ($bJson['applied'] ?? count($rows));
+            $upserts += (int) ($bJson['upserts'] ?? 0);
+            $deletes += (int) ($bJson['deletes'] ?? 0);
+            $skipped += (int) ($bJson['skipped'] ?? 0);
+            $lastRow = $rows[count($rows) - 1];
+            $remoteCursor = max($remoteCursor, (int) ($lastRow['seq'] ?? 0));
+            if (count($rows) < DE_MIRROR_BATCH_SIZE) break;
         }
-        if (count($rows) < DE_MIRROR_BATCH_SIZE) break;
+
+        $iranHeadRows = de_mirror_iran_query(
+            $site,
+            "SELECT COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at FROM change_log",
+            $remoteSyncUrl
+        );
+        $iranHead   = $iranHeadRows[0] ?? ['max_seq' => 0, 'max_at' => null];
+        $deHead     = $pdo->query("SELECT COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at, NOW() AS db_now FROM `change_log`")->fetch(PDO::FETCH_ASSOC);
+        $iranMaxSeq = (int) ($iranHead['max_seq'] ?? 0);
+        $deMaxSeq   = (int) ($deHead['max_seq'] ?? 0);
+        $lagInfo    = de_mirror_compute_lag($deMaxSeq, $iranMaxSeq, $deHead['db_now'] ?? null, $iranHead['max_at'] ?? null);
+    } else {
+        // Default direction: Server 1 ($remoteSyncUrl) -> Server 2 (local PDO)
+        [$tableCols, $tablePks] = de_mirror_introspect_schema($pdo);
+        $cursor = (int) $pdo->query("SELECT COALESCE(MAX(seq), 0) FROM `change_log`")->fetchColumn();
+
+        // STY-05 گامِ ۱۲۰: قاعدهٔ خواندنِ امن (حاشیهٔ ۵ ثانیه‌ایِ پیوسته تا هیچ تراکنشِ هم‌زمانی جا نیفتد)
+        $wmRows = de_mirror_iran_query(
+            $site,
+            "SELECT MIN(seq) AS first_young, COALESCE(MAX(seq), 0) AS max_seq FROM change_log "
+            . "WHERE seq > " . (int) $cursor . " AND created_at > (NOW(6) - INTERVAL 5 SECOND)",
+            $remoteSyncUrl
+        );
+        $firstYoung = $wmRows[0]['first_young'] ?? null;
+        $safeUpperClause = ($firstYoung !== null && (int) $firstYoung > 0)
+            ? (" AND seq <= " . max($cursor, (int) $firstYoung - 1))
+            : "";
+
+        for ($page = 0; $page < DE_MIRROR_MAX_PAGES; $page++) {
+            $sql = "SELECT seq, tx_id, table_name, pk_val, op, company_id, before_json, after_json, created_at "
+                 . "FROM change_log WHERE seq > " . (int) $cursor . $safeUpperClause
+                 . " ORDER BY seq ASC LIMIT " . DE_MIRROR_BATCH_SIZE;
+            $rows = de_mirror_iran_query($site, $sql, $remoteSyncUrl);
+            if (!$rows) break;
+
+            $pdo->beginTransaction();
+            try {
+                foreach ($rows as $row) {
+                    $plan = de_mirror_apply_row($pdo, $row, $tableCols, $tablePks);
+                    $seq = (int) ($row['seq'] ?? 0);
+                    if ($seq > $cursor) $cursor = $seq;
+                    $applied++;
+                    if ($plan['kind'] === 'upsert') $upserts++;
+                    elseif ($plan['kind'] === 'delete') $deletes++;
+                    elseif ($plan['kind'] === 'ddl') {
+                        $ddlNotices[] = [
+                            'seq'   => $seq,
+                            'table' => (string) ($row['table_name'] ?? ''),
+                            'at'    => (string) ($row['created_at'] ?? gmdate('c')),
+                        ];
+                    } else {
+                        $skipped++;
+                    }
+                }
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $e;
+            }
+            if (count($rows) < DE_MIRROR_BATCH_SIZE) break;
+        }
+
+        // Read head metadata from both Server 1 and Server 2 to compute exact seq_gap & lag_seconds
+        $iranHeadRows = de_mirror_iran_query(
+            $site,
+            "SELECT COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at, NOW() AS db_now FROM change_log",
+            $remoteSyncUrl
+        );
+        $iranHead = $iranHeadRows[0] ?? ['max_seq' => 0, 'max_at' => null, 'db_now' => null];
+        $deHead = $pdo->query("SELECT COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at FROM `change_log`")->fetch(PDO::FETCH_ASSOC);
+
+        $iranMaxSeq = (int) ($iranHead['max_seq'] ?? 0);
+        $deMaxSeq   = (int) ($deHead['max_seq'] ?? 0);
+        $lagInfo    = de_mirror_compute_lag($iranMaxSeq, $deMaxSeq, $iranHead['db_now'] ?? null, $deHead['max_at'] ?? null);
     }
-
-    // Read head metadata from both Iran and Germany to compute exact seq_gap & lag_seconds
-    $iranHeadRows = de_mirror_iran_query(
-        $site,
-        "SELECT COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at, NOW() AS db_now FROM change_log"
-    );
-    $iranHead = $iranHeadRows[0] ?? ['max_seq' => 0, 'max_at' => null, 'db_now' => null];
-    $deHead = $pdo->query("SELECT COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at FROM `change_log`")->fetch(PDO::FETCH_ASSOC);
-
-    $iranMaxSeq = (int) ($iranHead['max_seq'] ?? 0);
-    $deMaxSeq   = (int) ($deHead['max_seq'] ?? 0);
-    $lagInfo    = de_mirror_compute_lag($iranMaxSeq, $deMaxSeq, $iranHead['db_now'] ?? null, $deHead['max_at'] ?? null);
 
     // Periodic core-table parity audit (every 5 minutes or first run)
     $prevParity = @json_decode((string) @file_get_contents(de_mirror_parity_path()), true);
@@ -361,7 +495,7 @@ function de_mirror_sync_tick(): void {
 
     if ($parityDue) {
         $pSql = de_mirror_parity_sql();
-        $iranParityRows = de_mirror_iran_query($site, $pSql);
+        $iranParityRows = de_mirror_iran_query($site, $pSql, $remoteSyncUrl);
         $deParityRows   = $pdo->query($pSql)->fetchAll(PDO::FETCH_ASSOC);
         $cmp = de_mirror_compare_parity($iranParityRows, $deParityRows);
         $parityDoc = [
@@ -381,13 +515,15 @@ function de_mirror_sync_tick(): void {
     @file_put_contents($slaPath, json_encode($slaRes['history'], JSON_UNESCAPED_SLASHES), LOCK_EX);
     @chmod($slaPath, 0600);
 
+    $replicaHeadSeq = ($dir['active_primary'] === 'standby') ? $iranMaxSeq : $deMaxSeq;
+    $sourceHeadSeq  = ($dir['active_primary'] === 'standby') ? $deMaxSeq   : $iranMaxSeq;
     $alertEval = de_mirror_eval_alert(
         is_array($prev['alert'] ?? null) ? $prev['alert'] : [],
         (bool) $lagInfo['sla_ok'],
         $lagInfo['lag_seconds'],
         (int) $lagInfo['seq_gap'],
-        $deMaxSeq,
-        $iranMaxSeq,
+        $replicaHeadSeq,
+        $sourceHeadSeq,
         $nowTs
     );
     if ($alertEval['send'] !== null) {
@@ -399,41 +535,48 @@ function de_mirror_sync_tick(): void {
 
     $totalApplied = (int) ($prev['total_applied'] ?? 0) + $applied;
     $state = [
-        'ready'           => true,
-        'ok'              => true,
-        'at'              => gmdate('c'),
-        'duration_ms'     => (int) round((microtime(true) - $t0) * 1000),
-        'iran_max_seq'    => $iranMaxSeq,
-        'de_max_seq'      => $deMaxSeq,
-        'seq_gap'         => $lagInfo['seq_gap'],
-        'lag_seconds'     => $lagInfo['lag_seconds'],
-        'sla_target_sec'  => DE_MIRROR_SLA_LAG_SEC,
-        'sla_ok'          => $lagInfo['sla_ok'],
-        'sla_24h'         => $slaRes['summary'],
-        'alert'           => $alertEval['state'],
-        'last_batch'      => ['applied' => $applied, 'upserts' => $upserts, 'deletes' => $deletes, 'skipped' => $skipped],
-        'total_applied'   => $totalApplied,
-        'ddl_notices'     => array_slice($ddlNotices, -20),
-        'parity_summary'  => $paritySummary,
+        'ready'                  => true,
+        'ok'                     => true,
+        'at'                     => gmdate('c'),
+        'duration_ms'            => (int) round((microtime(true) - $t0) * 1000),
+        'active_primary'         => $dir['active_primary'],
+        'direction'              => $dir['direction'],
+        'switch_epoch'           => $dir['switch_epoch'],
+        'active_source_sync_url' => $dir['active_source_sync_url'],
+        'iran_max_seq'           => $iranMaxSeq,
+        'de_max_seq'             => $deMaxSeq,
+        'seq_gap'                => $lagInfo['seq_gap'],
+        'lag_seconds'            => $lagInfo['lag_seconds'],
+        'sla_target_sec'         => DE_MIRROR_SLA_LAG_SEC,
+        'sla_ok'                 => $lagInfo['sla_ok'],
+        'sla_24h'                => $slaRes['summary'],
+        'alert'                  => $alertEval['state'],
+        'last_batch'             => ['applied' => $applied, 'upserts' => $upserts, 'deletes' => $deletes, 'skipped' => $skipped],
+        'total_applied'          => $totalApplied,
+        'ddl_notices'            => array_slice($ddlNotices, -20),
+        'parity_summary'         => $paritySummary,
     ];
     file_put_contents(de_mirror_state_path(), json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
     @chmod(de_mirror_state_path(), 0600);
 
     dh_state_set('de_mirror', [
-        'ok'           => true,
-        'at'           => $state['at'],
-        'iran_max_seq' => $iranMaxSeq,
-        'de_max_seq'   => $deMaxSeq,
-        'seq_gap'      => $lagInfo['seq_gap'],
-        'lag_seconds'  => $lagInfo['lag_seconds'],
-        'sla_ok'       => $lagInfo['sla_ok'],
-        'sla_pass_24h' => $slaRes['summary']['sla_pass_pct'],
-        'alert_active' => $alertEval['state']['alert_active'],
-        'total_applied'=> $totalApplied,
-        'parity_match' => $paritySummary['all_match'] ?? null,
+        'ok'             => true,
+        'at'             => $state['at'],
+        'active_primary' => $dir['active_primary'],
+        'direction'      => $dir['direction'],
+        'switch_epoch'   => $dir['switch_epoch'],
+        'iran_max_seq'   => $iranMaxSeq,
+        'de_max_seq'     => $deMaxSeq,
+        'seq_gap'        => $lagInfo['seq_gap'],
+        'lag_seconds'    => $lagInfo['lag_seconds'],
+        'sla_ok'         => $lagInfo['sla_ok'],
+        'sla_pass_24h'   => $slaRes['summary']['sla_pass_pct'],
+        'alert_active'   => $alertEval['state']['alert_active'],
+        'total_applied'  => $totalApplied,
+        'parity_match'   => $paritySummary['all_match'] ?? null,
     ]);
     if ($applied > 0 || !$lagInfo['sla_ok']) {
-        dh_log("de_mirror applied=$applied de_seq=$deMaxSeq iran_seq=$iranMaxSeq gap={$lagInfo['seq_gap']} lag={$lagInfo['lag_seconds']}s");
+        dh_log("de_mirror dir={$dir['direction']} applied=$applied de_seq=$deMaxSeq iran_seq=$iranMaxSeq gap={$lagInfo['seq_gap']} lag={$lagInfo['lag_seconds']}s");
     }
 }
 

@@ -18,6 +18,10 @@ require_once __DIR__ . '/de_mirror_sync.php';
 require_once __DIR__ . '/db_parity_audit.php';
 require_once __DIR__ . '/stylist_admin_bridge.php';
 set_time_limit(0);
+if (in_array('--bg-mysites-inc', $argv ?? [], true)) {
+    try { dh_mysites_incremental(); } catch (Throwable $e) { dh_state_set('mysites_inc_error', substr($e->getMessage(), 0, 200)); }
+    exit(0);
+}
 file_put_contents(dh_var('last-tick.txt'), (string) time());
 $lock = fopen(dh_var('tick.lock'), 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) exit;   // an earlier tick is still deploying
@@ -35,7 +39,16 @@ try {
     try { dh_iran_host_manifest_tick(); } catch (Throwable $e) { dh_state_set('iran_manifest_error', substr($e->getMessage(), 0, 200)); }   // incremental Iran-host manifest (BKP-04-03 / Step 182)
     dh_run_editbus();
     try { dh_mysites_daily(); } catch (Throwable $e) { dh_state_set('mysites_error', substr($e->getMessage(), 0, 200)); }   // daily encrypted DB backup to My-Sites
-    try { dh_mysites_incremental(); } catch (Throwable $e) { dh_state_set('mysites_inc_error', substr($e->getMessage(), 0, 200)); }   // 15-min encrypted incremental backup from change_log (STY-02)
+    try {
+        // ۵دقیقه‌ایِ افزایشی: در پردازشِ پس‌زمینهٔ مستقل با قفلِ mysites-inc.lock تا tick.lock هرگز معطلِ درایو نشود
+        $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
+        $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
+        if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
+            @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-mysites-inc >/dev/null 2>&1 &');
+        } else {
+            dh_mysites_incremental();
+        }
+    } catch (Throwable $e) { dh_state_set('mysites_inc_error', substr($e->getMessage(), 0, 200)); }
     try { dh_mysites_monthly_drill(); } catch (Throwable $e) { dh_state_set('mysites_drill_error', substr($e->getMessage(), 0, 200)); }   // monthly automated backup chain & drill report (STY-02)
     try { dh_branch_tick(); } catch (Throwable $e) { dh_state_set('branch_ops_error', substr($e->getMessage(), 0, 200)); }   // each site records its own result; never stops the queue
     dh_run_jobs();      // each job records its own error; a broken queue must not stop the weekly digest

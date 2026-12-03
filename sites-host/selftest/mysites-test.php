@@ -79,4 +79,22 @@ if (($pmMeta['db_id'] ?? '') !== 'redliliu_main' || ($pmMeta['prev_sha256'] ?? '
 $afterMigIdx = array_merge($goodIdx, [['kind' => 'db-inc', 'env' => 'pwa', 'db_id' => 'redliliu_main', 'seq_from' => 21, 'seq_to' => 21, 'row_count' => 1, 'size' => 900, 'prev_sha256' => 'h2', 'sha256_enc' => 'h3', 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', $nowDrill - 60), 'md5_verified' => true]]);
 $evAfterMig = mys_monthly_drill_evaluate($afterMigIdx, 21, $nowDrill);
 if (!$evAfterMig['ok'] || $evAfterMig['chain_breaks'] !== 0 || $evAfterMig['seq_gaps'] !== 0) { fwrite(STDERR, "drill after migration\n"); exit(1); }
+// AUD-03 (۱۴۰۵-۰۹-۱۲): آزمونِ بکاپِ افزایشیِ ۵دقیقه‌ای (MYS_INC_INTERVAL=300) و شاردِ ماهانهٔ شاخص (INDEX-YYYY-MM.json)
+if (MYS_INC_INTERVAL !== 300) { fwrite(STDERR, "expected MYS_INC_INTERVAL=300\n"); exit(1); }
+if (mys_inc_index_shard_name('2026-12-03T10:05:00Z') !== 'INDEX-2026-12.json') { fwrite(STDERR, "shard name\n"); exit(1); }
+$shardNov = [
+    ['id' => 'f1', 'kind' => 'db', 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', $nowDrill - 86400), 'md5_verified' => true],
+    ['id' => 'i1', 'kind' => 'db-inc', 'env' => 'pwa', 'db_id' => 'redliliu_main', 'seq_from' => 1, 'seq_to' => 10, 'row_count' => 10, 'size' => 1100, 'prev_sha256' => 'GENESIS', 'sha256_enc' => 'sh1', 'taken_at' => '2026-11-30T23:55:00Z', 'md5_verified' => true],
+];
+$shardDec = [
+    ['id' => 'i1', 'kind' => 'db-inc', 'env' => 'pwa', 'db_id' => 'redliliu_main', 'seq_from' => 1, 'seq_to' => 10, 'row_count' => 10, 'size' => 1100, 'prev_sha256' => 'GENESIS', 'sha256_enc' => 'sh1', 'taken_at' => '2026-11-30T23:55:00Z', 'md5_verified' => true],
+    ['id' => 'i2', 'kind' => 'db-inc', 'env' => 'pwa', 'db_id' => 'redliliu_main', 'seq_from' => 11, 'seq_to' => 25, 'row_count' => 15, 'size' => 1400, 'prev_sha256' => 'sh1', 'sha256_enc' => 'sh2', 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', $nowDrill - 120), 'md5_verified' => true],
+];
+$mergedShards = mys_inc_merge_index_lists($shardNov, $shardDec);
+if (count($mergedShards) !== 3) { fwrite(STDERR, "merge dedupe count\n"); exit(1); }
+$crossMonthResume = mys_inc_resume_chain([], $mergedShards, 'pwa', 'redliliu_main');
+if (!$crossMonthResume['resumed_from_index'] || $crossMonthResume['last_seq'] !== 25 || $crossMonthResume['last_sha256'] !== 'sh2') { fwrite(STDERR, "cross-month shard resume\n"); exit(1); }
+$evMerged = mys_monthly_drill_evaluate($mergedShards, 25, $nowDrill);
+if (!$evMerged['ok'] || $evMerged['chain_breaks'] !== 0 || $evMerged['seq_gaps'] !== 0) { fwrite(STDERR, "cross-month drill\n"); exit(1); }
 echo "ok\n";
+

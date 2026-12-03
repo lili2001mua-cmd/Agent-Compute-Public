@@ -42,25 +42,63 @@ function stylist_admin_site(): ?array {
     return null;
 }
 
-/** Extract portable host URLs dynamically from sites.php (zero hardcoding for STY-18 migration). */
+/** Extract portable host URLs dynamically from system_cluster_config (if present) or sites.php (zero hardcoding). */
 function stylist_admin_hosts_info(): array {
-    $out = ['primary_pwa' => '', 'primary_hub' => '', 'standby_pwa' => '', 'standby_hub' => ''];
+    $out = [
+        'primary_pwa'    => '',
+        'primary_hub'    => '',
+        'standby_pwa'    => '',
+        'standby_hub'    => '',
+        'active_primary' => 'primary',
+        'switch_epoch'   => 1,
+    ];
     $site = stylist_admin_site();
-    if (!is_array($site)) return $out;
-    try {
-        $envs = $site['envs'] ?? [];
-        foreach (['pwa' => 'primary_pwa', 'hub' => 'primary_hub', 'pwa-de' => 'standby_pwa', 'hub-de' => 'standby_hub'] as $k => $field) {
-            $raw = $envs[$k] ?? '';
-            $u = is_array($raw) ? (string) ($raw['url'] ?? '') : (string) $raw;
-            if ($u !== '') {
-                $p = parse_url($u);
-                if (!empty($p['scheme']) && !empty($p['host'])) {
-                    $out[$field] = $p['scheme'] . '://' . $p['host'];
+    if (is_array($site)) {
+        try {
+            $envs = $site['envs'] ?? [];
+            foreach (['pwa' => 'primary_pwa', 'hub' => 'primary_hub', 'pwa-de' => 'standby_pwa', 'hub-de' => 'standby_hub'] as $k => $field) {
+                $raw = $envs[$k] ?? '';
+                $u = is_array($raw) ? (string) ($raw['url'] ?? '') : (string) $raw;
+                if ($u !== '') {
+                    $p = parse_url($u);
+                    if (!empty($p['scheme']) && !empty($p['host'])) {
+                        $out[$field] = $p['scheme'] . '://' . $p['host'];
+                    }
                 }
             }
+        } catch (Throwable $e) {
+            // leave empty if sites.php unavailable in isolated unit test
         }
-    } catch (Throwable $e) {
-        // leave empty if sites.php unavailable in isolated unit test
+    }
+    if (PHP_SAPI === 'cli' && function_exists('de_mirror_open_pdo')) {
+        try {
+            $pdo = de_mirror_open_pdo();
+            if ($pdo !== null) {
+                $row = $pdo->query("SELECT active_primary, primary_pwa_url, primary_hub_url, standby_pwa_url, standby_hub_url, switch_epoch FROM `system_cluster_config` WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+                if (is_array($row)) {
+                    $p1Pwa = rtrim((string) ($row['primary_pwa_url'] ?? ''), '/');
+                    $p1Hub = rtrim((string) ($row['primary_hub_url'] ?? ''), '/');
+                    $p2Pwa = rtrim((string) ($row['standby_pwa_url'] ?? ''), '/');
+                    $p2Hub = rtrim((string) ($row['standby_hub_url'] ?? ''), '/');
+                    $act   = (($row['active_primary'] ?? 'primary') === 'standby') ? 'standby' : 'primary';
+                    $out['active_primary'] = $act;
+                    $out['switch_epoch']   = max(1, (int) ($row['switch_epoch'] ?? 1));
+                    if ($act === 'standby') {
+                        if ($p2Pwa !== '') $out['primary_pwa'] = $p2Pwa;
+                        if ($p2Hub !== '') $out['primary_hub'] = $p2Hub;
+                        if ($p1Pwa !== '') $out['standby_pwa'] = $p1Pwa;
+                        if ($p1Hub !== '') $out['standby_hub'] = $p1Hub;
+                    } else {
+                        if ($p1Pwa !== '') $out['primary_pwa'] = $p1Pwa;
+                        if ($p1Hub !== '') $out['primary_hub'] = $p1Hub;
+                        if ($p2Pwa !== '') $out['standby_pwa'] = $p2Pwa;
+                        if ($p2Hub !== '') $out['standby_hub'] = $p2Hub;
+                    }
+                }
+            }
+        } catch (Throwable $_) {
+            // ignore if table not migrated yet
+        }
     }
     return $out;
 }
@@ -433,8 +471,213 @@ function stylist_admin_process_queue(?string $controlVarOverride = null, ?callab
     return ['processed' => $processed, 'last' => $last];
 }
 
+/** Recursively sort associative array keys for canonical endpoints.json signing (matches sign_endpoints.py). */
+function stylist_sort_assoc_recursive($val) {
+    if (!is_array($val)) return $val;
+    if (array_is_list($val)) {
+        return array_map('stylist_sort_assoc_recursive', $val);
+    }
+    ksort($val, SORT_STRING);
+    foreach ($val as $k => $v) {
+        $val[$k] = stylist_sort_assoc_recursive($v);
+    }
+    return $val;
+}
+
+/** Build canonical UTF-8 JSON bytes excluding signature_ecdsa_p256 and signature_format. */
+function stylist_endpoints_canonical_json(array $payload): string {
+    unset($payload['signature_ecdsa_p256'], $payload['signature_format']);
+    $sorted = stylist_sort_assoc_recursive($payload);
+    $raw = json_encode($sorted, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($raw === false) throw new RuntimeException('canonical_json_encode_failed');
+    return $raw;
+}
+
+/** Convert ASN.1 DER ECDSA P-256 signature to 64-byte IEEE P1363 (r || s) for WebCrypto & Flutter. */
+function stylist_ecdsa_der_to_p1363(string $der): string {
+    $len = strlen($der);
+    if ($len < 8 || ord($der[0]) !== 0x30) throw new RuntimeException('invalid_der_sequence');
+    $pos = 1;
+    $seqLen = ord($der[$pos++]);
+    if (($seqLen & 0x80) !== 0) {
+        $nBytes = $seqLen & 0x7f;
+        if ($nBytes < 1 || $nBytes > 2 || ($pos + $nBytes) > $len) throw new RuntimeException('invalid_der_length');
+        $pos += $nBytes;
+    }
+    $parts = [];
+    for ($i = 0; $i < 2; $i++) {
+        if ($pos >= $len || ord($der[$pos++]) !== 0x02) throw new RuntimeException('invalid_der_int_tag');
+        if ($pos >= $len) throw new RuntimeException('invalid_der_int_len');
+        $intLen = ord($der[$pos++]);
+        if (($pos + $intLen) > $len) throw new RuntimeException('der_int_overflow');
+        $intBytes = ltrim(substr($der, $pos, $intLen), "\x00");
+        $pos += $intLen;
+        if (strlen($intBytes) > 32) throw new RuntimeException('p256_coord_too_large');
+        $parts[] = str_pad($intBytes, 32, "\x00", STR_PAD_LEFT);
+    }
+    return $parts[0] . $parts[1];
+}
+
+/** Sign endpoints.json document with ECDSA P-256 private key PEM and return signed document array. */
+function stylist_sign_endpoints_doc(array $doc, string $privPem): array {
+    unset($doc['signature_ecdsa_p256'], $doc['signature_format']);
+    $canon = stylist_endpoints_canonical_json($doc);
+    $derSig = '';
+    if (!openssl_sign($canon, $derSig, $privPem, OPENSSL_ALGO_SHA256)) {
+        throw new RuntimeException('openssl_sign_failed');
+    }
+    $raw64 = stylist_ecdsa_der_to_p1363($derSig);
+    $b64u  = rtrim(strtr(base64_encode($raw64), '+/', '-_'), '=');
+    $doc['signature_format']     = 'ecdsa-p256-sha256-p1363-b64url';
+    $doc['signature_ecdsa_p256'] = $b64u;
+    return $doc;
+}
+
+/** Pure PHP AWS Signature Version 4 PUT for ArvanCloud S3 public JSON (zero boto3/python runtime dependency). */
+function stylist_s3_put_public_json(string $endpointHost, string $bucket, string $objectKey, string $body, string $accessKey, string $secretKey, string $region = 'ir-central1'): bool {
+    $amzDate   = gmdate('Ymd\THis\Z');
+    $dateStamp = gmdate('Ymd');
+    $payloadHash = hash('sha256', $body);
+    $uri = '/' . rawurlencode($bucket) . '/' . implode('/', array_map('rawurlencode', explode('/', ltrim($objectKey, '/'))));
+    $canonicalHeaders = "cache-control:public, max-age=60\n"
+        . "content-type:application/json; charset=utf-8\n"
+        . "host:{$endpointHost}\n"
+        . "x-amz-acl:public-read\n"
+        . "x-amz-content-sha256:{$payloadHash}\n"
+        . "x-amz-date:{$amzDate}\n";
+    $signedHeaders = 'cache-control;content-type;host;x-amz-acl;x-amz-content-sha256;x-amz-date';
+    $canonicalRequest = "PUT\n{$uri}\n\n{$canonicalHeaders}\n{$signedHeaders}\n{$payloadHash}";
+    $credentialScope  = "{$dateStamp}/{$region}/s3/aws4_request";
+    $stringToSign     = "AWS4-HMAC-SHA256\n{$amzDate}\n{$credentialScope}\n" . hash('sha256', $canonicalRequest);
+
+    $kDate    = hash_hmac('sha256', $dateStamp, 'AWS4' . $secretKey, true);
+    $kRegion  = hash_hmac('sha256', $region, $kDate, true);
+    $kService = hash_hmac('sha256', 's3', $kRegion, true);
+    $kSigning = hash_hmac('sha256', 'aws4_request', $kService, true);
+    $sig      = hash_hmac('sha256', $stringToSign, $kSigning);
+    $authHdr  = "AWS4-HMAC-SHA256 Credential={$accessKey}/{$credentialScope}, SignedHeaders={$signedHeaders}, Signature={$sig}";
+
+    [$code] = dh_http('PUT', "https://{$endpointHost}{$uri}", [
+        "Authorization: {$authHdr}",
+        "Cache-Control: public, max-age=60",
+        "Content-Type: application/json; charset=utf-8",
+        "x-amz-acl: public-read",
+        "x-amz-content-sha256: {$payloadHash}",
+        "x-amz-date: {$amzDate}",
+    ], $body, 30);
+    return ($code >= 200 && $code < 300);
+}
+
+/** Auto-resign & publish stylistcrm.ir/endpoints.json whenever system_cluster_config hosts or active_primary change. */
+function stylist_admin_sync_portal_endpoints(): array {
+    if (PHP_SAPI !== 'cli' || !function_exists('de_mirror_open_pdo') || !function_exists('dh_var')) {
+        return ['synced' => false, 'reason' => 'not_cli'];
+    }
+    try {
+        $pdo = de_mirror_open_pdo();
+        if ($pdo === null) return ['synced' => false, 'reason' => 'no_db'];
+        $row = $pdo->query("SELECT active_primary, primary_pwa_url, standby_pwa_url, primary_label, standby_label, switch_epoch FROM `system_cluster_config` WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) return ['synced' => false, 'reason' => 'no_cluster_row'];
+    } catch (Throwable $_) {
+        return ['synced' => false, 'reason' => 'table_not_ready'];
+    }
+
+    $act   = (($row['active_primary'] ?? 'primary') === 'standby') ? 'standby' : 'primary';
+    $u1    = rtrim((string) ($row['primary_pwa_url'] ?? ''), '/');
+    $u2    = rtrim((string) ($row['standby_pwa_url'] ?? ''), '/');
+    $lbl1  = trim((string) ($row['primary_label'] ?? 'سرور اول')) ?: 'سرور اول';
+    $lbl2  = trim((string) ($row['standby_label'] ?? 'سرور دوم')) ?: 'سرور دوم';
+    $epoch = max(1, (int) ($row['switch_epoch'] ?? 1));
+    if ($u1 === '' || $u2 === '') return ['synced' => false, 'reason' => 'empty_urls'];
+
+    $hostsOrdered = ($act === 'standby')
+        ? [
+            ['id' => 'host1', 'label' => $lbl2, 'url' => $u2, 'priority' => 1],
+            ['id' => 'host2', 'label' => $lbl1, 'url' => $u1, 'priority' => 2],
+        ]
+        : [
+            ['id' => 'host1', 'label' => $lbl1, 'url' => $u1, 'priority' => 1],
+            ['id' => 'host2', 'label' => $lbl2, 'url' => $u2, 'priority' => 2],
+        ];
+
+    $fp = hash('sha256', json_encode(['epoch' => $epoch, 'act' => $act, 'hosts' => $hostsOrdered], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    $statePath = dh_var('portal-endpoints-synced.json');
+    $prev = stylist_admin_read_json($statePath, []);
+    if (($prev['fingerprint'] ?? '') === $fp) {
+        return ['synced' => false, 'reason' => 'unchanged'];
+    }
+
+    // Locate ECDSA P-256 private key in holding-vault (sibling domain or home vault)
+    $privCandidates = [];
+    if (function_exists('da_vault_dir') && da_vault_dir()) {
+        $privCandidates[] = da_vault_dir() . '/stylistcrm-endpoints-priv.pem';
+    }
+    $domainsDir = dirname(DH_ROOT);
+    foreach (glob($domainsDir . '/*/holding-vault/stylistcrm-endpoints-priv.pem') ?: [] as $cand) {
+        $privCandidates[] = $cand;
+    }
+    $privPem = '';
+    foreach ($privCandidates as $cand) {
+        if (is_file($cand)) {
+            $privPem = trim((string) @file_get_contents($cand));
+            if ($privPem !== '') break;
+        }
+    }
+    if ($privPem === '') {
+        return ['synced' => false, 'reason' => 'priv_key_not_in_vault'];
+    }
+
+    // Fetch current endpoints.json so android/windows release metadata stays intact
+    [$cEp, $rawEp] = dh_http('GET', 'https://stylistcrm.ir/endpoints.json', [], null, 20);
+    $doc = ($cEp === 200 && is_string($rawEp)) ? json_decode($rawEp, true) : null;
+    if (!is_array($doc)) {
+        $doc = ['schema' => 1, 'shell_version' => 'M0001'];
+    }
+    $doc['updated_at'] = gmdate('Y-m-d\TH:i:s\Z');
+    $doc['hosts']      = $hostsOrdered;
+
+    $signedDoc  = stylist_sign_endpoints_doc($doc, $privPem);
+    $signedBody = json_encode($signedDoc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
+
+    // Write local mirror copy under sibling pwa-de/public_html/download/endpoints.json if present
+    $localMirrored = false;
+    foreach (glob($domainsDir . '/pwa-de*/public_html/download') ?: [] as $dlDir) {
+        if (is_dir($dlDir) && is_writable($dlDir)) {
+            $localMirrored = stylist_admin_atomic_json($dlDir . '/endpoints.json', $signedDoc);
+        }
+    }
+
+    // Upload to Arvan S3 bucket stylistcrm-portal if S3 credentials exist in secrets or vault
+    $secrets = function_exists('dh_secrets') ? dh_secrets() : [];
+    $ak = trim((string) ($secrets['ARVAN_S3_ACCESS_KEY'] ?? ''));
+    $sk = trim((string) ($secrets['ARVAN_S3_SECRET_KEY'] ?? ''));
+    if (($ak === '' || $sk === '') && function_exists('da_vault_dir') && da_vault_dir()) {
+        $vS3 = stylist_admin_read_json(da_vault_dir() . '/arvan-s3.json', []);
+        $ak = $ak ?: trim((string) ($vS3['access_key'] ?? ''));
+        $sk = $sk ?: trim((string) ($vS3['secret_key'] ?? ''));
+    }
+    $s3Ok = false;
+    if ($ak !== '' && $sk !== '') {
+        $s3Ok = stylist_s3_put_public_json('s3.ir-central1.arvanstorage.ir', 'stylistcrm-portal', 'endpoints.json', $signedBody, $ak, $sk);
+    }
+
+    if ($s3Ok || $localMirrored) {
+        stylist_admin_atomic_json($statePath, [
+            'fingerprint'    => $fp,
+            'synced_at_utc'  => gmdate('c'),
+            's3_uploaded'    => $s3Ok,
+            'local_mirrored' => $localMirrored,
+            'active_primary' => $act,
+            'switch_epoch'   => $epoch,
+        ]);
+    }
+    return ['synced' => ($s3Ok || $localMirrored), 's3' => $s3Ok, 'local' => $localMirrored];
+}
+
 function stylist_admin_tick(): array {
     $q = stylist_admin_process_queue();
+    $ep = stylist_admin_sync_portal_endpoints();
     $snap = stylist_admin_publish_snapshot($q['processed'] > 0);
-    return ['processed' => $q['processed'], 'published' => $snap['published_to_control']];
+    return ['processed' => $q['processed'], 'published' => $snap['published_to_control'], 'endpoints_synced' => $ep['synced']];
 }
+

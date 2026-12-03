@@ -41,35 +41,35 @@ function mys_encrypt(string $src, string $dst, string $pem): void {
     fclose($in); fclose($out);
 }
 
-function mys_drive(string $method, string $url, ?string $body = null, array $h = []): array {
+function mys_drive(string $method, string $url, ?string $body = null, array $h = [], int $timeout = 120): array {
     $tok = hohe_backup_drive(DH_ROOT)[0];
-    [$c, $raw] = dh_http($method, $url, array_merge(["Authorization: Bearer $tok"], $h), $body, 120);
+    [$c, $raw] = dh_http($method, $url, array_merge(["Authorization: Bearer $tok"], $h), $body, $timeout);
     return [$c, (string) $raw];
 }
 
-function mys_q(string $q, string $fields = 'files(id,name,appProperties)'): array {
-    [$c, $raw] = mys_drive('GET', 'https://www.googleapis.com/drive/v3/files?' . http_build_query(['q' => $q, 'fields' => $fields, 'pageSize' => 1000]));
+function mys_q(string $q, string $fields = 'files(id,name,appProperties)', int $timeout = 120): array {
+    [$c, $raw] = mys_drive('GET', 'https://www.googleapis.com/drive/v3/files?' . http_build_query(['q' => $q, 'fields' => $fields, 'pageSize' => 1000, 'orderBy' => 'name desc']), null, [], $timeout);
     if ($c !== 200) throw new RuntimeException("drive list HTTP $c");
     return json_decode($raw, true)['files'] ?? [];
 }
 
 // Same folder tags as my_sites_upload.py (appProperties.my_sites_folder), so both writers find the same folder.
-function mys_folder(string $parent, string $name, string $tag): string {
-    $got = mys_q("'$parent' in parents and trashed=false and mimeType='application/vnd.google-apps.folder' and appProperties has { key='my_sites_folder' and value='$tag' }", 'files(id)');
+function mys_folder(string $parent, string $name, string $tag, int $timeout = 120): string {
+    $got = mys_q("'$parent' in parents and trashed=false and mimeType='application/vnd.google-apps.folder' and appProperties has { key='my_sites_folder' and value='$tag' }", 'files(id)', $timeout);
     if ($got) return $got[0]['id'];
     [$c, $raw] = mys_drive('POST', 'https://www.googleapis.com/drive/v3/files?fields=id', json_encode(['name' => $name,
         'mimeType' => 'application/vnd.google-apps.folder', 'parents' => [$parent], 'appProperties' => ['my_sites_folder' => $tag, 'owner' => 'drive-steward']]),
-        ['Content-Type: application/json']);
+        ['Content-Type: application/json'], $timeout);
     if ($c !== 200) throw new RuntimeException("drive mkdir HTTP $c");
     return json_decode($raw, true)['id'];
 }
 
-function mys_upload(string $path, string $name, string $parent, array $ap): array {
+function mys_upload(string $path, string $name, string $parent, array $ap, int $startTimeout = 60, int $chunkTimeout = 300): array {
     $size = filesize($path);
     $tok = hohe_backup_drive(DH_ROOT)[0];
     $loc = '';
     $ch = curl_init('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,md5Checksum');
-    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60,
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $startTimeout,
         CURLOPT_POSTFIELDS => json_encode(['name' => $name, 'parents' => [$parent], 'appProperties' => $ap]),
         CURLOPT_HTTPHEADER => ["Authorization: Bearer $tok", 'Content-Type: application/json; charset=UTF-8', "X-Upload-Content-Length: $size"],
         CURLOPT_HEADERFUNCTION => function ($c, $l) use (&$loc) { if (stripos($l, 'location:') === 0) $loc = trim(substr($l, 9)); return strlen($l); }]);
@@ -79,7 +79,7 @@ function mys_upload(string $path, string $name, string $parent, array $ap): arra
     while ($off < $size || $size === 0) {
         $buf = (string) fread($fh, MYS_UP_CHUNK); $end = $off + strlen($buf) - 1;
         $range = $size === 0 ? 'bytes */0' : "bytes $off-$end/$size";
-        [$c, $raw] = dh_http('PUT', $loc, ["Content-Range: $range"], $buf, 300);
+        [$c, $raw] = dh_http('PUT', $loc, ["Content-Range: $range"], $buf, $chunkTimeout);
         if ($c === 200 || $c === 201) { $res = json_decode($raw, true); break; }
         if ($c !== 308) { fclose($fh); throw new RuntimeException("upload chunk HTTP $c"); }
         $off = $end + 1;
@@ -89,21 +89,69 @@ function mys_upload(string $path, string $name, string $parent, array $ap): arra
     return $res;
 }
 
-function mys_index_append(string $siteFolder, array $row): void {
-    $got = mys_q("'$siteFolder' in parents and trashed=false and name='INDEX.json'", 'files(id)');
+/** نامِ شاردِ ماهانهٔ شاخص برای بکاپِ افزایشیِ ۵دقیقه‌ای (مثلاً INDEX-2026-12.json) تا حجمِ هر فایل همیشه زیرِ ۱ مگابایت بماند. */
+function mys_inc_index_shard_name(string $takenAt): string {
+    $ym = preg_match('/^(\d{4}-\d{2})/', trim($takenAt), $m) ? $m[1] : gmdate('Y-m');
+    return "INDEX-$ym.json";
+}
+
+/** ادغام و حذفِ تکراریِ ردیف‌های شاخص از INDEX.json پایه و شاردهای ماهانهٔ INDEX-YYYY-MM.json (خالص و قابلِ تستِ واحد). */
+function mys_inc_merge_index_lists(array ...$lists): array {
+    $seen = [];
+    $out = [];
+    foreach ($lists as $list) {
+        foreach ($list as $row) {
+            if (!is_array($row)) continue;
+            $key = (string) ($row['id'] ?? ($row['name'] ?? ''));
+            if ($key !== '' && isset($seen[$key])) continue;
+            if ($key !== '') $seen[$key] = true;
+            $out[] = $row;
+        }
+    }
+    return $out;
+}
+
+function mys_index_append_named(string $siteFolder, string $indexName, array $row, int $timeout = 120): void {
+    $safeName = addslashes($indexName);
+    $got = mys_q("'$siteFolder' in parents and trashed=false and name='$safeName'", 'files(id)', $timeout);
     $idx = ['files' => []];
     if ($got) {
-        [$c, $raw] = mys_drive('GET', 'https://www.googleapis.com/drive/v3/files/' . $got[0]['id'] . '?alt=media');
+        [$c, $raw] = mys_drive('GET', 'https://www.googleapis.com/drive/v3/files/' . $got[0]['id'] . '?alt=media', null, [], $timeout);
         if ($c === 200 && is_array($j = json_decode($raw, true))) $idx = $j;
     }
     $idx['files'][] = $row; $idx['updated'] = $row['taken_at'];
     $body = json_encode($idx, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
-    if ($got) [$c] = mys_drive('PATCH', 'https://www.googleapis.com/upload/drive/v3/files/' . $got[0]['id'] . '?uploadType=media', $body, ['Content-Type: application/json']);
+    if ($got) [$c] = mys_drive('PATCH', 'https://www.googleapis.com/upload/drive/v3/files/' . $got[0]['id'] . '?uploadType=media', $body, ['Content-Type: application/json'], $timeout);
     else {
-        $tmp = dh_var('mys-index.json'); file_put_contents($tmp, $body);
-        mys_upload($tmp, 'INDEX.json', $siteFolder, ['my_sites_index' => '1', 'owner' => 'drive-steward']); @unlink($tmp); $c = 200;
+        $tmp = dh_var('mys-' . preg_replace('/[^A-Za-z0-9._-]/', '_', $indexName)); file_put_contents($tmp, $body);
+        mys_upload($tmp, $indexName, $siteFolder, ['my_sites_index' => '1', 'owner' => 'drive-steward'], $timeout, $timeout); @unlink($tmp); $c = 200;
     }
-    if ($c !== 200) throw new RuntimeException("INDEX.json HTTP $c");
+    if ($c !== 200) throw new RuntimeException("$indexName HTTP $c");
+}
+
+function mys_index_append(string $siteFolder, array $row): void {
+    mys_index_append_named($siteFolder, 'INDEX.json', $row, 120);
+}
+
+/** بارگیری و ادغامِ INDEX.json پایه + جدیدترین شاردهای ماهانهٔ INDEX-YYYY-MM.json (برای بازیابیِ سرد و مانورِ ماهانه). */
+function mys_load_merged_index_files(string $siteFolder, int $maxShards = 6, int $timeout = 25): array {
+    $lists = [];
+    $gotRoot = mys_q("'$siteFolder' in parents and trashed=false and name='INDEX.json'", 'files(id,name)', $timeout);
+    if ($gotRoot) {
+        [$c, $raw] = mys_drive('GET', 'https://www.googleapis.com/drive/v3/files/' . $gotRoot[0]['id'] . '?alt=media', null, [], $timeout);
+        if ($c === 200 && is_array($j = json_decode($raw, true))) $lists[] = $j['files'] ?? [];
+    }
+    $shards = mys_q("'$siteFolder' in parents and trashed=false and name contains 'INDEX-' and mimeType != 'application/vnd.google-apps.folder'", 'files(id,name)', $timeout);
+    $validShards = array_values(array_filter($shards, fn($f) => (bool) preg_match('/^INDEX-\d{4}-\d{2}\.json$/', (string) ($f['name'] ?? ''))));
+    usort($validShards, fn($a, $b) => strcmp((string) $b['name'], (string) $a['name']));
+    $picked = array_slice($validShards, 0, max(1, $maxShards));
+    // مرتب‌سازیِ صعودیِ شاردهای انتخاب‌شده تا ترتیبِ زمانی حفظ شود
+    usort($picked, fn($a, $b) => strcmp((string) $a['name'], (string) $b['name']));
+    foreach ($picked as $sh) {
+        [$c, $raw] = mys_drive('GET', 'https://www.googleapis.com/drive/v3/files/' . $sh['id'] . '?alt=media', null, [], $timeout);
+        if ($c === 200 && is_array($j = json_decode($raw, true))) $lists[] = $j['files'] ?? [];
+    }
+    return mys_inc_merge_index_lists(...$lists);
 }
 
 // Which dated files survive: newest per day for 7 days, per ISO week for 4 weeks, per month for 12 months.
@@ -194,11 +242,12 @@ function dh_mysites_daily(): void {
     if ($out) dh_state_set('mysites', $out);
 }
 
-/* ---------- STY-02 (گامِ ۱۰۷): بکاپِ افزایشیِ ۱۵دقیقه‌ای از change_log روی گوگل‌درایو ---------- */
-const MYS_INC_INTERVAL = 900;      // هر ۱۵ دقیقه یک بار
+/* ---------- STY-02 (گامِ ۱۰۷ · ارتقای ۵دقیقه‌ای ۱۴۰۵-۰۹-۱۲): بکاپِ افزایشیِ ۵دقیقه‌ای با شاردِ ماهانهٔ شاخص و قفلِ مستقل ---------- */
+const MYS_INC_INTERVAL = 300;      // هر ۵ دقیقه یک بار (کاهش از ۱۵ دقیقه پس از تأییدِ شورای ۵ متخصص و کارفرما)
 const MYS_INC_PAGE = 500;          // اندازهٔ هر صفحهٔ کوئری روی sync.php
-const MYS_INC_MAX_ROWS = 5000;     // سقفِ ردیف در هر بستهٔ ۱۵دقیقه‌ای
+const MYS_INC_MAX_ROWS = 5000;     // سقفِ ردیف در هر بستهٔ ۵دقیقه‌ای
 const MYS_INC_SAFE_AGE_SEC = 5;    // حاشیهٔ ۵ ثانیه‌ایِ خواندنِ امن (بی‌شکاف)
+const MYS_INC_HTTP_TIMEOUT = 25;   // سقفِ زمانیِ تماس با گوگل‌درایو تا هرگز تیک‌های بعدی عقب نیفتند
 
 function mys_logical_db(string $name, array $site, string $env): string {
     $id = trim((string) ($site['logical_db'][$env] ?? ''));
@@ -255,9 +304,34 @@ function mys_inc_build_ndjson(string $site, string $env, array $rows, string $pr
     return ['ndjson' => $buf, 'seq_from' => $seqFrom, 'seq_to' => $seqTo, 'row_count' => count($rows)];
 }
 
+function mys_inc_resolve_sync_url(array $site, string $env): ?string {
+    if (getenv('DH_SITE_BASE')) return null;
+    if (($site['repo'] ?? '') === 'stylistcrm' && $env === 'pwa' && function_exists('dh_var')) {
+        $dm = @json_decode((string) @file_get_contents(dh_var('de-mirror-state.json')), true);
+        $u  = is_array($dm) ? trim((string) ($dm['active_source_sync_url'] ?? '')) : '';
+        if ($u !== '' && stripos($u, 'https://') === 0) {
+            $h = trim((string) parse_url($u, PHP_URL_HOST), '[]');
+            if ($h !== '' && filter_var($h, FILTER_VALIDATE_IP) === false) {
+                return $u;
+            }
+        }
+    }
+    return null;
+}
+
 function mys_inc_query(array $site, string $env, string $sql): array {
     mys_assert_domain_endpoint($site, $env);
-    [$code, $j, $err] = dh_post($site, $env, ['action' => 'query', 'ref' => 'main', 'sql' => $sql, 'files' => []]);
+    $payload = ['action' => 'query', 'ref' => 'main', 'sql' => $sql, 'files' => []];
+    $dynUrl  = mys_inc_resolve_sync_url($site, $env);
+    if ($dynUrl !== null) {
+        $payload['ts'] = time();
+        $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $sig  = hash_hmac('sha256', $body, dh_secret($site['secret']));
+        [$code, $raw, $err] = dh_http('POST', $dynUrl, ['Content-Type: application/json', 'X-Signature: sha256=' . $sig], $body, 90);
+        $j = $raw === null ? null : json_decode($raw, true);
+    } else {
+        [$code, $j, $err] = dh_post($site, $env, $payload);
+    }
     if ($code !== 200 || !is_array($j) || empty($j['ok'])) {
         throw new RuntimeException('inc query: ' . ($err ?: ($j['error'] ?? "HTTP $code")));
     }
@@ -269,11 +343,7 @@ function mys_backup_incremental(string $name, array $site, string $env, array $p
     $dbId = mys_logical_db($name, $site, $env);
     $idxFiles = [];
     if ((int) ($prev['last_seq'] ?? 0) <= 0) {
-        $got = mys_q("'" . MYS_SITE_FOLDERS[$name] . "' in parents and trashed=false and name='INDEX.json'", 'files(id)');
-        if ($got) {
-            [$c, $raw] = mys_drive('GET', 'https://www.googleapis.com/drive/v3/files/' . $got[0]['id'] . '?alt=media');
-            if ($c === 200 && is_array($j = json_decode($raw, true))) $idxFiles = $j['files'] ?? [];
-        }
+        $idxFiles = mys_load_merged_index_files(MYS_SITE_FOLDERS[$name], 3, MYS_INC_HTTP_TIMEOUT);
     }
     $chain    = mys_inc_resume_chain($prev, $idxFiles, $env, $dbId);
     $afterSeq = $chain['last_seq'];
@@ -317,6 +387,7 @@ function mys_backup_incremental(string $name, array $site, string $env, array $p
     $tok = bin2hex(random_bytes(12));
     $gzPath  = dh_var('dumps') . "/inc-$tok.ndjson.gz";
     $encPath = dh_var('dumps') . "/inc-$tok.mys";
+    $shardName = mys_inc_index_shard_name($taken);
     try {
         $gz = gzencode($built['ndjson'], 6);
         if ($gz === false) throw new RuntimeException('inc gzencode failed');
@@ -327,7 +398,12 @@ function mys_backup_incremental(string $name, array $site, string $env, array $p
         $md5    = md5_file($encPath);
         $size   = filesize($encPath);
 
-        $folder = mys_folder(mys_folder(MYS_SITE_FOLDERS[$name], 'db-inc', "$name/db-inc"), $env, "$name/db-inc/$env");
+        $folder = mys_folder(
+            mys_folder(MYS_SITE_FOLDERS[$name], 'db-inc', "$name/db-inc", MYS_INC_HTTP_TIMEOUT),
+            $env,
+            "$name/db-inc/$env",
+            MYS_INC_HTTP_TIMEOUT
+        );
         $fname  = sprintf('%s-%s-inc-%s-s%d-%d.ndjson.gz.enc', $name, $env, gmdate('Ymd-His'), $built['seq_from'], $built['seq_to']);
         $ap = [
             'site'         => $name,
@@ -344,11 +420,12 @@ function mys_backup_incremental(string $name, array $site, string $env, array $p
             'key_id'       => $pk['id'],
             'owner'        => 'drive-steward',
         ];
-        $r = mys_upload($encPath, $fname, $folder, $ap);
+        $r = mys_upload($encPath, $fname, $folder, $ap, MYS_INC_HTTP_TIMEOUT, MYS_INC_HTTP_TIMEOUT);
         if ((int) ($r['size'] ?? -1) !== $size || ($r['md5Checksum'] ?? '') !== $md5) {
             throw new RuntimeException('Drive inc copy differs (size/md5)');
         }
-        mys_index_append(MYS_SITE_FOLDERS[$name], [
+        // ثبت در شاردِ ماهانه (INDEX-YYYY-MM.json) تا با اجرای ۵دقیقه‌ای هرگز فایلِ شاخص سنگین نشود
+        mys_index_append_named(MYS_SITE_FOLDERS[$name], $shardName, [
             'name'         => $fname,
             'id'           => $r['id'],
             'kind'         => 'db-inc',
@@ -363,8 +440,9 @@ function mys_backup_incremental(string $name, array $site, string $env, array $p
             'sha256_enc'   => $encSha,
             'key_id'       => $pk['id'],
             'taken_at'     => $taken,
+            'index_shard'  => $shardName,
             'md5_verified' => true,
-        ]);
+        ], MYS_INC_HTTP_TIMEOUT);
     } finally {
         @unlink($gzPath);
         @unlink($encPath);
@@ -372,53 +450,66 @@ function mys_backup_incremental(string $name, array $site, string $env, array $p
 
     // ⛔ هرسِ خودکارِ فایل‌های افزایشی ممنوع (قیدِ بی‌حذفِ کارفرما ۱۴۰۵/۰۸/۳۰)
     return [
-        'env'         => $env,
-        'db_id'       => $dbId,
-        'file_id'     => $r['id'],
-        'name'        => $fname,
-        'bytes'       => $size,
-        'rows'        => $built['row_count'],
-        'seq_from'    => $built['seq_from'],
-        'seq_to'      => $built['seq_to'],
-        'last_seq'    => $built['seq_to'],
-        'last_sha256' => $encSha,
-        'more_behind' => $built['seq_to'] < $watermark,
+        'env'          => $env,
+        'db_id'        => $dbId,
+        'file_id'      => $r['id'],
+        'name'         => $fname,
+        'index_shard'  => $shardName,
+        'interval_sec' => MYS_INC_INTERVAL,
+        'bytes'        => $size,
+        'rows'         => $built['row_count'],
+        'seq_from'     => $built['seq_from'],
+        'seq_to'       => $built['seq_to'],
+        'last_seq'     => $built['seq_to'],
+        'last_sha256'  => $encSha,
+        'more_behind'  => $built['seq_to'] < $watermark,
     ];
 }
 
 function dh_mysites_incremental(): void {
-    $st = dh_state()['mysites_inc'] ?? [];
-    $out = [];
-    $changed = false;
-    foreach (MYS_DB_ENVS as $name => $envs) {
-        $site = dh_sites()[$name] ?? null;
-        if (!$site) continue;
-        foreach ($envs as $env) {
-            $k = "$name/$env";
-            $prev = $st[$k] ?? [];
-            $lastRun = strtotime((string) ($prev['utc'] ?? '')) ?: 0;
-            $interval = !empty($prev['more_behind']) ? 60 : MYS_INC_INTERVAL;   // در عقب‌ماندگیِ بالای ۵۰۰۰ سطر، هر دقیقه ادامه می‌دهد
-            if ($lastRun > 0 && (time() - $lastRun) < $interval) {
-                $out[$k] = $prev;
-                continue;
-            }
-            $changed = true;
-            try {
-                $res = mys_backup_incremental($name, $site, $env, $prev);
-                $out[$k] = ['ok' => true, 'utc' => gmdate('c')] + $res;
-            } catch (Throwable $e) {
-                $out[$k] = [
-                    'ok'          => false,
-                    'utc'         => gmdate('c'),
-                    'last_seq'    => (int) ($prev['last_seq'] ?? 0),
-                    'last_sha256' => (string) ($prev['last_sha256'] ?? 'GENESIS'),
-                    'error'       => substr($e->getMessage(), 0, 200),
-                ];
-            }
-            dh_log("mysites-inc $k " . ($out[$k]['ok'] ? 'ok rows=' . ($out[$k]['rows'] ?? 0) : 'FAIL ' . $out[$k]['error']));
-        }
+    // قفلِ مستقل از tick.lock تا کندیِ احتمالیِ گوگل‌درایو هرگز تکرارگرِ ۱دقیقه‌ایِ سرورِ دوم را معطل نکند
+    $incLock = @fopen(dh_var('mysites-inc.lock'), 'c');
+    if (!$incLock || !flock($incLock, LOCK_EX | LOCK_NB)) {
+        if ($incLock) @fclose($incLock);
+        return;
     }
-    if ($changed && $out) dh_state_set('mysites_inc', $out);
+    try {
+        $st = dh_state()['mysites_inc'] ?? [];
+        $out = [];
+        $changed = false;
+        foreach (MYS_DB_ENVS as $name => $envs) {
+            $site = dh_sites()[$name] ?? null;
+            if (!$site) continue;
+            foreach ($envs as $env) {
+                $k = "$name/$env";
+                $prev = $st[$k] ?? [];
+                $lastRun = strtotime((string) ($prev['utc'] ?? '')) ?: 0;
+                $interval = !empty($prev['more_behind']) ? 60 : MYS_INC_INTERVAL;   // در عقب‌ماندگیِ بالای ۵۰۰۰ سطر، هر دقیقه ادامه می‌دهد
+                if ($lastRun > 0 && (time() - $lastRun) < $interval) {
+                    $out[$k] = $prev;
+                    continue;
+                }
+                $changed = true;
+                try {
+                    $res = mys_backup_incremental($name, $site, $env, $prev);
+                    $out[$k] = ['ok' => true, 'utc' => gmdate('c')] + $res;
+                } catch (Throwable $e) {
+                    $out[$k] = [
+                        'ok'          => false,
+                        'utc'         => gmdate('c'),
+                        'last_seq'    => (int) ($prev['last_seq'] ?? 0),
+                        'last_sha256' => (string) ($prev['last_sha256'] ?? 'GENESIS'),
+                        'error'       => substr($e->getMessage(), 0, 200),
+                    ];
+                }
+                dh_log("mysites-inc $k " . ($out[$k]['ok'] ? 'ok rows=' . ($out[$k]['rows'] ?? 0) : 'FAIL ' . $out[$k]['error']));
+            }
+        }
+        if ($changed && $out) dh_state_set('mysites_inc', $out);
+    } finally {
+        @flock($incLock, LOCK_UN);
+        @fclose($incLock);
+    }
 }
 
 /* ---------- STY-02 (گامِ ۱۱۰): گزارشِ خودکارِ ماهانهٔ مانور و سلامتِ زنجیرهٔ بکاپ ---------- */
@@ -499,12 +590,7 @@ function dh_mysites_monthly_drill(): void {
             if (($prev['month'] ?? '') === $month && !empty($prev['ok'])) { $out[$k] = $prev; continue; }
             $changed = true;
             try {
-                $got = mys_q("'" . MYS_SITE_FOLDERS[$name] . "' in parents and trashed=false and name='INDEX.json'", 'files(id)');
-                $idxFiles = [];
-                if ($got) {
-                    [$c, $raw] = mys_drive('GET', 'https://www.googleapis.com/drive/v3/files/' . $got[0]['id'] . '?alt=media');
-                    if ($c === 200 && is_array($j = json_decode($raw, true))) $idxFiles = $j['files'] ?? [];
-                }
+                $idxFiles = mys_load_merged_index_files(MYS_SITE_FOLDERS[$name], 24, 45);
                 $liveRows = mys_inc_query($site, $env, "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM change_log");
                 $liveMax  = (int) ($liveRows[0]['max_seq'] ?? 0);
                 $ev = mys_monthly_drill_evaluate($idxFiles, $liveMax, $now);
@@ -513,7 +599,7 @@ function dh_mysites_monthly_drill(): void {
                 $md = "# گزارشِ خودکارِ ماهانهٔ مانورِ بکاپ — `$name/$env` ($month)\n\n"
                     . "- **حکم:** {$ev['verdict']}\n"
                     . "- **بکاپِ کامل:** {$ev['full_count']} نسخه (سنِ آخرین نسخه: {$ev['last_full_age_h']} ساعت)\n"
-                    . "- **بکاپِ افزایشیِ ۱۵دقیقه‌ای:** {$ev['inc_count']} بسته · {$ev['total_inc_rows']} سطر · " . round($ev['total_inc_bytes'] / 1024, 1) . " KB (سنِ آخرین بسته: {$ev['last_inc_age_h']} ساعت)\n"
+                    . "- **بکاپِ افزایشیِ ۵دقیقه‌ای:** {$ev['inc_count']} بسته · {$ev['total_inc_rows']} سطر · " . round($ev['total_inc_bytes'] / 1024, 1) . " KB (سنِ آخرین بسته: {$ev['last_inc_age_h']} ساعت)\n"
                     . "- **سلامتِ زنجیره:** گسستِ هش = `{$ev['chain_breaks']}` · شکافِ seq = `{$ev['seq_gaps']}` · بی‌تأییدِ MD5 = `{$ev['unverified']}` · عقب‌ماندگی = `{$ev['seq_lag']}` سطر\n"
                     . ($ev['alerts'] ? "- **هشدارها:** " . implode(' · ', $ev['alerts']) . "\n" : "- **هشدار:** هیچ\n");
                 dh_gh_put($site['repo'], "deploy-results/backup-drill-$month.md", $md, "chore(STY-02): monthly backup drill report $month ($name/$env)");
@@ -525,3 +611,4 @@ function dh_mysites_monthly_drill(): void {
     }
     if ($changed && $out) dh_state_set('mysites_drill', $out);
 }
+

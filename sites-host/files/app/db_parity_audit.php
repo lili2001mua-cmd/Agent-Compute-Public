@@ -4,7 +4,7 @@
 // and automated 7-day consecutive daily ledger (var/db-parity-7day.json).
 // Zero hardcoded hostnames or DB names — reads primary from sites.php and standby from holding-vault.
 
-const DB_PARITY_INTERVAL_SEC  = 1800; // run full count+hash audit every 30 minutes (and on first tick)
+const DB_PARITY_INTERVAL_SEC  = 900;  // run full count+hash audit every 15 minutes (reduced from 30m; ~6.8s runtime)
 const DB_PARITY_ALERT_CONSEC  = 2;    // 2 consecutive mismatches before firing alert
 const DB_PARITY_ALERT_COOLDOWN = 3600; // 60-minute cooldown between repeated mismatch alerts
 

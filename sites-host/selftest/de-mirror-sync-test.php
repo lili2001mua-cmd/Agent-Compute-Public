@@ -113,5 +113,43 @@ ok($a3['send'] === null && $a3['state']['alert_active'] === true, '30m cooldown 
 $a4 = de_mirror_eval_alert($a3['state'], true, 0, 0, 33035, 33035, $t0 + 180);
 ok($a4['send'] === 'recovered' && $a4['state']['alert_active'] === false, 'recovery fires notice and clears alert_active');
 
+// 11. AUD-03: Role-aware bidirectional replication & provider-domain independence
+require_once __DIR__ . '/../files/app/stylist_admin_bridge.php';
+$mockSite = [
+    'envs' => [
+        'pwa'    => 'https://pwa.redlilium.ir/deploy/sync.php',
+        'pwa-de' => 'https://pwa-de.hohedoc.ir/deploy/sync.php',
+    ],
+];
+$dDefault = de_mirror_resolve_direction(null, $mockSite);
+ok($dDefault['active_primary'] === 'primary' && $dDefault['direction'] === 'primary_to_standby', 'default direction is primary_to_standby');
+
+$dSwapped = de_mirror_resolve_direction([
+    'active_primary'  => 'standby',
+    'primary_pwa_url' => 'https://srv1.newprovider-ir.example.com',
+    'standby_pwa_url' => 'https://srv2.newprovider-eu.example.com',
+    'switch_epoch'    => 4,
+], $mockSite);
+ok($dSwapped['active_primary'] === 'standby' && $dSwapped['direction'] === 'standby_to_primary', 'manual switchover flips direction to standby_to_primary');
+ok($dSwapped['primary_sync_url'] === 'https://srv1.newprovider-ir.example.com/deploy/sync.php', 'dynamic Server 1 provider URL normalized to /deploy/sync.php');
+ok($dSwapped['active_source_sync_url'] === 'https://srv2.newprovider-eu.example.com/deploy/sync.php', 'active source URL tracks promoted Server 2');
+ok(de_mirror_valid_sync_url('https://185.20.30.40') === null && de_mirror_valid_sync_url('http://insecure.example.com') === null, 'raw IP and non-HTTPS URLs rejected');
+
+// 12. AUD-03: ECDSA P-256 canonical JSON & DER -> 64-byte IEEE P1363 signature round-trip
+$ecKey = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+openssl_pkey_export($ecKey, $ecPrivPem);
+$sampleEp = [
+    'schema' => 1,
+    'updated_at' => '2026-12-03T07:00:00Z',
+    'hosts' => [
+        ['id' => 'host1', 'label' => 'سرور اول جدید', 'url' => 'https://srv2.newprovider-eu.example.com', 'priority' => 1],
+        ['id' => 'host2', 'label' => 'سرور دوم جدید', 'url' => 'https://srv1.newprovider-ir.example.com', 'priority' => 2],
+    ],
+];
+$signedEp = stylist_sign_endpoints_doc($sampleEp, $ecPrivPem);
+$sigRaw = base64_decode(strtr($signedEp['signature_ecdsa_p256'], '-_', '+/') . str_repeat('=', (4 - strlen($signedEp['signature_ecdsa_p256']) % 4) % 4), true);
+ok($signedEp['signature_format'] === 'ecdsa-p256-sha256-p1363-b64url' && is_string($sigRaw) && strlen($sigRaw) === 64, 'ECDSA P-256 produces exact 64-byte IEEE P1363 base64url signature');
+
 echo "\nTOTAL: $pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);
+
