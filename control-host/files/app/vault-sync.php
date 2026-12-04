@@ -115,7 +115,7 @@ if (!function_exists('hv_app_refresh_if_needed')) {
             foreach (['gh-write-host.php', 'gh-read-host.php'] as $fn) {
                 $target = $dir . '/' . $fn;
                 file_put_contents($target . '.tmp', $body, LOCK_EX);
-                @chmod($target . '.tmp', 0600);
+                hv_align_web_owner($target . '.tmp', 0640);
                 rename($target . '.tmp', $target);
             }
             $meta = [
@@ -127,11 +127,22 @@ if (!function_exists('hv_app_refresh_if_needed')) {
                 'updated_at' => $now,
             ];
             file_put_contents($cachePath . '.tmp', json_encode($meta, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
-            @chmod($cachePath . '.tmp', 0600);
+            hv_align_web_owner($cachePath . '.tmp', 0640);
             rename($cachePath . '.tmp', $cachePath);
             return 'app-refreshed';
         } finally {
             if ($lk) { @flock($lk, LOCK_UN); @fclose($lk); }
+        }
+    }
+}
+
+if (!function_exists('hv_align_web_owner')) {
+    /** Ensure files written by a root CLI cron remain readable by www-data (Ubuntu VPS) without breaking DirectAdmin. */
+    function hv_align_web_owner(string $path, int $mode = 0640): void {
+        @chmod($path, $mode);
+        if (function_exists('posix_geteuid') && @posix_geteuid() === 0) {
+            @chown($path, 'www-data');
+            @chgrp($path, 'www-data');
         }
     }
 }
@@ -248,20 +259,26 @@ if (!function_exists('hv_sync')) {
             $body = "<?php\n// written by app/vault-sync.php from the holding vault — do not edit, edit the vault\nreturn " . var_export($out, true) . ";\n";
             if (!is_file($dst) || file_get_contents($dst) !== $body) {
                 file_put_contents($dst . '.tmp', $body, LOCK_EX);
-                @chmod($dst . '.tmp', 0600);
+                hv_align_web_owner($dst . '.tmp', 0640);
                 rename($dst . '.tmp', $dst);
+            } else {
+                hv_align_web_owner($dst, 0640);
             }
         }
-        @mkdir($root . '/var', 0700, true);
+        @mkdir($root . '/var', 0750, true);
+        hv_align_web_owner($root . '/var', 0750);
         // Sync active GitHub owner into domain var/ so web requests under open_basedir always see it
         $owner = hv_owner($root);
         $ownerDst = $root . '/var/gh-owner.txt';
         if (!is_file($ownerDst) || trim((string) @file_get_contents($ownerDst)) !== $owner) {
             file_put_contents($ownerDst . '.tmp', $owner . "\n", LOCK_EX);
-            @chmod($ownerDst . '.tmp', 0600);
+            hv_align_web_owner($ownerDst . '.tmp', 0640);
             rename($ownerDst . '.tmp', $ownerDst);
+        } else {
+            hv_align_web_owner($ownerDst, 0640);
         }
         @file_put_contents($root . '/var/vault.json', json_encode(['state' => $state, 'mode' => $mode, 'owner' => $owner, 'keys' => array_keys($out), 'at' => time()]));
+        hv_align_web_owner($root . '/var/vault.json', 0640);
         return $state;
     }
 }

@@ -39,20 +39,30 @@ function door_keys(): ?array {
     } else {
         $cache = dh_var('door-key.json');
         $c = @json_decode((string) @file_get_contents($cache), true);
-        if (is_array($c) && ($c['at'] ?? 0) > time() - 3600 && is_string($c['k'] ?? null)) {
-            $door = trim($c['k']);
+        $staleDoor = (is_array($c) && is_string($c['k'] ?? null) && strlen(trim($c['k'])) >= 16) ? trim($c['k']) : '';
+        if ($staleDoor !== '' && ($c['at'] ?? 0) > time() - 3600) {
+            $door = $staleDoor;
         } else {
+            $fetched = '';
             try {
                 [$code, $raw] = dh_gh(DOOR_KEY_REPO, 'GET', '/contents/' . dh_enc_path(DOOR_KEY_PATH) . '?ref=main',
                     null, 'application/vnd.github.raw');
+                if ($code === 200 && is_string($raw) && strlen(trim($raw)) >= 16) {
+                    $fetched = trim($raw);
+                }
             } catch (Throwable $e) {
+                $fetched = '';
+            }
+            if ($fetched !== '') {
+                $door = $fetched;
+                @file_put_contents($cache, json_encode(['k' => $door, 'at' => time()]), LOCK_EX);
+                @chmod($cache, 0640);
+            } elseif ($staleDoor !== '') {
+                // Stale-while-error: keep last verified door key alive during transient GitHub/token glitches
+                $door = $staleDoor;
+            } else {
                 return null;
             }
-            if ($code !== 200 || !is_string($raw)) return null;
-            $door = trim($raw);
-            if (strlen($door) < 16) return null;
-            file_put_contents($cache, json_encode(['k' => $door, 'at' => time()]), LOCK_EX);
-            @chmod($cache, 0600);
         }
     }
     if (strlen($door) < 16) return null;
