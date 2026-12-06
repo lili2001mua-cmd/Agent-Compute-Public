@@ -257,6 +257,7 @@ function de_mirror_open_pdo(): ?PDO {
 
     $dsns = [];
     if ($host === 'localhost') {
+        $dsns['tcp:127.0.0.1'] = "mysql:host=127.0.0.1;port={$port};dbname={$db};charset=utf8mb4";
         $sockCands = array_filter([
             trim((string) ini_get('pdo_mysql.default_socket')),
             trim((string) ini_get('mysqli.default_socket')),
@@ -267,7 +268,7 @@ function de_mirror_open_pdo(): ?PDO {
             '/usr/local/mysql/data/mysql.sock',
             '/home/mysql/mysql.sock',
         ]);
-        foreach (['/var/run/*/*.sock', '/run/*/*.sock', '/tmp/*sql*.sock', '/var/lib/mysql/*.sock'] as $pat) {
+        foreach (['/var/run/*/*sql*.sock', '/run/*/*sql*.sock', '/tmp/*sql*.sock', '/var/lib/mysql/*.sock'] as $pat) {
             foreach (glob($pat) ?: [] as $g) $sockCands[] = $g;
         }
         foreach (array_values(array_unique($sockCands)) as $sock) {
@@ -275,8 +276,7 @@ function de_mirror_open_pdo(): ?PDO {
                 $dsns['sock:' . $sock] = "mysql:unix_socket={$sock};dbname={$db};charset=utf8mb4";
             }
         }
-        $dsns['tcp:127.0.0.1'] = "mysql:host=127.0.0.1;port={$port};dbname={$db};charset=utf8mb4";
-        $dsns['localhost']     = "mysql:host=localhost;dbname={$db};charset=utf8mb4";
+        $dsns['localhost'] = "mysql:host=localhost;dbname={$db};charset=utf8mb4";
     } else {
         $dsns['host:' . $host] = "mysql:host={$host};port={$port};dbname={$db};charset=utf8mb4";
     }
