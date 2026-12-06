@@ -208,14 +208,22 @@ function job_drive_census(array $a): array {
         'digest' => hash('sha256', implode("\n", $lines))];
 }
 
-// Make a connected account the host's only Drive. Requires a finished migration into that account.
+// Make a connected account the host's only Drive. Accepts either a finished migration state
+// or an explicit Drive root folder ID (for fresh hosts like studio.hohe1.ir where BACKUP was connected directly).
 function job_drive_set_default(array $a): array {
     $acc = da_name((string) ($a['account'] ?? ''));
-    $s = dm_load();
-    if (($s['stage'] ?? '') !== 'done' || ($s['account'] ?? '') !== $acc) throw new RuntimeException('no finished migration into ' . $acc);
-    da_write(studio_var('drive-default.json'), ['account' => $acc, 'root' => $s['dst_root'], 'set' => gmdate('c')]);
+    $root = trim((string) ($a['root'] ?? ''));
+    if ($root !== '') {
+        if (!preg_match('/^[A-Za-z0-9_-]{10,80}$/', $root)) throw new RuntimeException('invalid root id');
+        if (strlen(da_token($acc)) <= 20) throw new RuntimeException('token refresh failed for ' . $acc);
+    } else {
+        $s = dm_load();
+        if (($s['stage'] ?? '') !== 'done' || ($s['account'] ?? '') !== $acc) throw new RuntimeException('no finished migration into ' . $acc);
+        $root = (string) $s['dst_root'];
+    }
+    da_write(studio_var('drive-default.json'), ['account' => $acc, 'root' => $root, 'set' => gmdate('c')]);
     studio_log('drive-migrate', "default → $acc");
-    return ['default_account' => $acc, 'root' => $s['dst_root'], 'token_ok' => strlen(drive_token(true)) > 20];
+    return ['default_account' => $acc, 'root' => $root, 'token_ok' => strlen(drive_token(true)) > 20];
 }
 
 // ---------------------------------------------------------------- Drive relay (one door for every holding script)
