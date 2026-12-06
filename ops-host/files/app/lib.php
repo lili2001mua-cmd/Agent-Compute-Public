@@ -23,7 +23,10 @@ const OPS_WATCH = [
 
 function ops_var(string $name): string {
     $dir = OPS_ROOT . '/var';
-    if (!is_dir($dir)) mkdir($dir, 0700, true);
+    if (!is_dir($dir)) {
+        mkdir($dir, 0750, true);
+        if (function_exists('hv_align_web_owner')) hv_align_web_owner($dir, 0750);
+    }
     return $dir . '/' . $name;
 }
 
@@ -33,6 +36,7 @@ function ops_state(): array {
 
 function ops_save_state(array $s): void {
     file_put_contents(ops_var('beats.json.tmp'), json_encode($s, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+    if (function_exists('hv_align_web_owner')) hv_align_web_owner(ops_var('beats.json.tmp'), 0640);
     rename(ops_var('beats.json.tmp'), ops_var('beats.json'));
 }
 
@@ -74,7 +78,8 @@ function ops_secret(string $key): string {
         foreach (glob(OPS_ROOT . '/secrets-extra*.php') ?: [] as $x) $files[] = $x;
         foreach ($files as $p) {
             if (!is_file($p)) continue;
-            @chmod($p, 0600);
+            if (function_exists('hv_align_web_owner')) hv_align_web_owner($p, 0640);
+            else @chmod($p, 0640);
             $part = include $p;
             if (is_array($part)) $s = array_merge($s, array_filter($part, fn($v) => $v !== '' && $v !== null));
         }

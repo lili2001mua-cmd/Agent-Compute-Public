@@ -26,13 +26,24 @@ function bus_be64(int $n): string { return pack('J', $n); }
 function bus_keys(): ?array {
     $cache = ops_var('bus-key.json');
     $c = @json_decode((string) @file_get_contents($cache), true);
-    if (is_array($c) && ($c['at'] ?? 0) > time() - 3600) $door = (string) ($c['k'] ?? '');
-    else {
+    $cachedDoor = (is_array($c) && is_string($c['k'] ?? null)) ? trim($c['k']) : '';
+    if (is_array($c) && ($c['at'] ?? 0) > time() - 3600 && strlen($cachedDoor) >= 16) {
+        $door = $cachedDoor;
+        if (PHP_SAPI === 'cli' && function_exists('hv_align_web_owner')) hv_align_web_owner($cache, 0640);
+    } else {
         [$code, $raw] = ops_gh('GET', '/repos/' . BUS_REPO . '/contents/' . BUS_KEY_PATH . '?ref=main', null, 'application/vnd.github.raw');
-        if ($code !== 200) return null;
-        $door = trim((string) $raw);
-        file_put_contents($cache, json_encode(['k' => $door, 'at' => time()]));
-        @chmod($cache, 0600);
+        if ($code === 200 && strlen(trim((string) $raw)) >= 16) {
+            $door = trim((string) $raw);
+            @file_put_contents($cache . '.tmp', json_encode(['k' => $door, 'at' => time()]), LOCK_EX);
+            if (function_exists('hv_align_web_owner')) hv_align_web_owner($cache . '.tmp', 0640);
+            else @chmod($cache . '.tmp', 0640);
+            @rename($cache . '.tmp', $cache);
+        } elseif (strlen($cachedDoor) >= 16) {
+            // Stale-while-error fallback: keep pass.php/bus alive if GitHub token or network hiccups
+            $door = $cachedDoor;
+        } else {
+            return null;
+        }
     }
     if (strlen($door) < 16) return null;
     $k = hash_hmac('sha256', 'chain-bus/v1', $door, true);
