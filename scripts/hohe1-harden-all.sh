@@ -65,9 +65,17 @@ PHP_BIN="$(command -v php || echo /usr/bin/php)"
 pids=()
 for s in ops sites control apps studio tg trainer routine; do
   d="$BASE/${s}.hohedoc.ir/deploy.php"
+  t="$BASE/${s}.hohedoc.ir/app/tick.php"
   [ -f "$d" ] || continue
   (
-    timeout 120 "$PHP_BIN" "$d" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s rc=$?" >> "$LOG"
+    timeout 120 "$PHP_BIN" "$d" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s-deploy rc=$?" >> "$LOG"
+    case "$s" in
+      sites|apps|studio|tg|trainer)
+        if [ -f "$t" ]; then
+          timeout 120 "$PHP_BIN" "$t" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s-tick rc=$?" >> "$LOG"
+        fi
+        ;;
+    esac
   ) &
   pids+=($!)
 done
