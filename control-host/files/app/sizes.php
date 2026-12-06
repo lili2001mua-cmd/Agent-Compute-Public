@@ -93,7 +93,16 @@ function sz_repos(): array {
 /** One access token per Drive account of the studio (same server account; same files board_drive_token reads). */
 function sz_drive_accounts(): array {
     $root = realpath(CTL_ROOT) ?: CTL_ROOT;
-    $var = dirname($root) . '/studio.hohedoc.ir/var';
+    $parent = dirname($root);
+    $selfDom = basename($root);
+    $cands = [];
+    if (preg_match('/^[^.]+\.(.+)$/', $selfDom, $m)) $cands[] = $parent . '/studio.' . $m[1] . '/var';
+    $cands[] = $parent . '/studio.hohe1.ir/var';
+    $cands[] = $parent . '/studio.hohedoc.ir/var';
+    $var = $cands[0];
+    foreach (array_unique($cands) as $cand) {
+        if (@is_file("$cand/drive-web-client.json")) { $var = $cand; break; }
+    }
     $c = @json_decode((string) @file_get_contents($var . '/drive-web-client.json'), true);
     $files = glob($var . '/drive-accounts/*.json') ?: [];
     if (!is_array($c) || empty($c['id']) || empty($c['secret'])) return [['account' => '—', 'error' => 'studio drive client missing']];

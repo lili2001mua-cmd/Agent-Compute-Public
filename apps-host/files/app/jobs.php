@@ -456,8 +456,10 @@ function run_app_fetch(array $a): array {
         if ($code !== 200) { apps_rrmdir($dir); throw new RuntimeException("drive download failed ($code) for $name"); }
         $md5 = md5_file($dest);
         if (!empty($f['md5Checksum']) && $md5 !== $f['md5Checksum']) { apps_rrmdir($dir); throw new RuntimeException("md5 mismatch for $name"); }
+        $appsHost = basename(realpath(APPS_ROOT) ?: APPS_ROOT);
+        if (!in_array($appsHost, ['apps.hohedoc.ir', 'apps.hohe1.ir'], true)) $appsHost = 'apps.hohedoc.ir';
         $out[] = ['name' => $name, 'bytes' => filesize($dest), 'md5' => $md5,
-                  'url' => 'https://apps.hohedoc.ir/get.php?t=' . $tok . '&f=' . rawurlencode($name)];
+                  'url' => 'https://' . $appsHost . '/get.php?t=' . $tok . '&f=' . rawurlencode($name)];
     }
     file_put_contents("$dir/.expires", (string) (time() + APP_FETCH_TTL));
     apps_log('app-fetch', "$app v$ver " . count($out) . ' file(s)');

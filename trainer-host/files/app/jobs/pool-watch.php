@@ -15,7 +15,16 @@ const POOL_SEEN_CAP = 400;
 // Its client and refresh token live only in studio.hohedoc.ir/var (0600, same server account); no host keeps
 // its own Google key any more. Returns [access_token, expires_at, root_id] or throws.
 function hohe_backup_drive(string $siteRoot, bool $force = false): array {
-    $sv = $siteRoot . '/../studio.hohedoc.ir/var';
+    $parent = dirname(realpath($siteRoot) ?: $siteRoot);
+    $selfDom = basename(realpath($siteRoot) ?: $siteRoot);
+    $cands = [];
+    if (preg_match('/^[^.]+\.(.+)$/', $selfDom, $m)) $cands[] = $parent . '/studio.' . $m[1] . '/var';
+    $cands[] = $parent . '/studio.hohe1.ir/var';
+    $cands[] = $parent . '/studio.hohedoc.ir/var';
+    $sv = $cands[0];
+    foreach (array_unique($cands) as $cand) {
+        if (@is_file("$cand/drive-default.json")) { $sv = $cand; break; }
+    }
     $d = @json_decode((string) @file_get_contents("$sv/drive-default.json"), true);
     if (!is_array($d) || empty($d['account']) || empty($d['root'])) throw new RuntimeException('studio host has no default Drive account');
     $cache = "$sv/drive-token-shared.json";

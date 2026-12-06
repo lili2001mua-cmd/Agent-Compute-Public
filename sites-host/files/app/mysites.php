@@ -16,7 +16,16 @@ const MYS_UP_CHUNK = 8 * 1048576;
 const MYS_KEEP = ['daily' => 7, 'weekly' => 4, 'monthly' => 12];
 
 function mys_pubkey(): array {
-    $p = DH_ROOT . '/../studio.hohedoc.ir/var/my-sites-pub.json';
+    $parent = dirname(realpath(DH_ROOT) ?: DH_ROOT);
+    $selfDom = basename(realpath(DH_ROOT) ?: DH_ROOT);
+    $cands = [];
+    if (preg_match('/^[^.]+\.(.+)$/', $selfDom, $m)) $cands[] = $parent . '/studio.' . $m[1] . '/var/my-sites-pub.json';
+    $cands[] = $parent . '/studio.hohe1.ir/var/my-sites-pub.json';
+    $cands[] = $parent . '/studio.hohedoc.ir/var/my-sites-pub.json';
+    $p = $cands[0];
+    foreach (array_unique($cands) as $cand) {
+        if (@is_file($cand)) { $p = $cand; break; }
+    }
     $k = @json_decode((string) @file_get_contents($p), true);
     if (!is_array($k) || empty($k['pk']) || empty($k['id'])) throw new RuntimeException('no My-Sites public key from the studio host');
     return $k;

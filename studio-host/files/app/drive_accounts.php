@@ -15,7 +15,13 @@ require_once __DIR__ . '/lib.php';
 const DA_SCOPE = 'https://www.googleapis.com/auth/drive';
 const DA_LINK_TTL = 900;
 
-function da_base(): string { return 'https://studio.hohedoc.ir'; }
+function da_base(): string {
+    $h = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
+    if (in_array($h, ['studio.hohedoc.ir', 'studio.hohe1.ir'], true)) return 'https://' . $h;
+    $dir = basename(realpath(STUDIO_ROOT) ?: STUDIO_ROOT);
+    if (in_array($dir, ['studio.hohedoc.ir', 'studio.hohe1.ir'], true)) return 'https://' . $dir;
+    return 'https://studio.hohedoc.ir';
+}
 function da_redirect_uri(): string { return da_base() . '/oauth/drive-callback.php'; }
 
 function da_name(string $n): string {

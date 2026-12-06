@@ -13,6 +13,9 @@ const OPS_SUBDOMAINS = [
     'ops.hohedoc.ir', 'routine.hohedoc.ir', 'sites.hohedoc.ir', 'apps.hohedoc.ir',
     'studio.hohedoc.ir', 'tg.hohedoc.ir', 'trainer.hohedoc.ir', 'deploy.hohedoc.ir',
     'control.hohedoc.ir',
+    'ops.hohe1.ir', 'routine.hohe1.ir', 'sites.hohe1.ir', 'apps.hohe1.ir',
+    'studio.hohe1.ir', 'tg.hohe1.ir', 'trainer.hohe1.ir', 'deploy.hohe1.ir',
+    'control.hohe1.ir',
 ];
 const OPS_SECRET_FILES = [
     'secrets.php', 'drive-sa.json', 'drive-oauth.env', 'drive-web-client.json',

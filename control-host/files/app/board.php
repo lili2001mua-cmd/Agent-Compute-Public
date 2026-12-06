@@ -253,22 +253,34 @@ function board_photo_cover(string $k, string $pick = ''): ?string {
     return null;
 }
 
+function board_studio_var(): string {
+    $root = realpath(CTL_ROOT) ?: CTL_ROOT;
+    $parent = dirname($root);
+    $selfDom = basename($root);
+    $cands = [];
+    if (preg_match('/^[^.]+\.(.+)$/', $selfDom, $m)) $cands[] = $parent . '/studio.' . $m[1] . '/var';
+    $cands[] = $parent . '/studio.hohe1.ir/var';
+    $cands[] = $parent . '/studio.hohedoc.ir/var';
+    foreach (array_unique($cands) as $cand) {
+        if (@is_file("$cand/drive-default.json")) return $cand;
+    }
+    return $cands[0];
+}
+
 /** Booleans only (no path, no key): can this host read the studio's Drive files and mint a token? For op=ping&diag=cover. */
 function board_photo_cover_diag(): array {
-    $root = realpath(CTL_ROOT) ?: CTL_ROOT;
-    $var = dirname($root) . '/studio.hohedoc.ir/var';
+    $var = board_studio_var();
     $def = @json_decode((string) @file_get_contents($var . '/drive-default.json'), true);
     $acc = preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($def['account'] ?? 'BACKUP'));
     return ['studio_var' => is_dir($var), 'default' => is_array($def), 'account' => is_file($var . '/drive-accounts/' . $acc . '.json'),
             'client' => is_file($var . '/drive-web-client.json'), 'token' => board_drive_token() !== null];
 }
 
-/** Access token of the holding's Drive account, refreshed from studio.hohedoc.ir's own files (same server account). */
+/** Access token of the holding's Drive account, refreshed from sibling studio host's files (same server account). */
 function board_drive_token(): ?string {
     $cache = board_read('drive-token.json', []);
     if (is_array($cache) && ($cache['exp'] ?? 0) > time() + 60) return (string) $cache['token'];
-    $root = realpath(CTL_ROOT) ?: CTL_ROOT;
-    $var = dirname($root) . '/studio.hohedoc.ir/var';
+    $var = board_studio_var();
     $def = @json_decode((string) @file_get_contents($var . '/drive-default.json'), true);
     $acc = preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($def['account'] ?? 'BACKUP'));
     $a = @json_decode((string) @file_get_contents($var . '/drive-accounts/' . $acc . '.json'), true);
