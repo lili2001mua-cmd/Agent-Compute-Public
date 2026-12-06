@@ -248,12 +248,40 @@ function de_mirror_open_pdo(): ?PDO {
     if (!is_array($cfg) || empty($cfg['database']) || empty($cfg['username']) || empty($cfg['password'])) {
         return null;
     }
-    $pdo = new PDO(
-        'mysql:host=' . ($cfg['host'] ?? 'localhost') . ';dbname=' . $cfg['database'] . ';charset=utf8mb4',
-        (string) $cfg['username'],
-        (string) $cfg['password'],
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-    );
+    $host = trim((string) ($cfg['host'] ?? 'localhost')) ?: 'localhost';
+    $port = (int) ($cfg['port'] ?? 3306);
+    $db   = (string) $cfg['database'];
+    $user = (string) $cfg['username'];
+    $pass = (string) $cfg['password'];
+    $opts = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION];
+
+    $dsns = [];
+    if ($host === 'localhost') {
+        // DirectAdmin CLI PHP often lacks the default unix socket path in php.ini; prefer TCP 127.0.0.1, then sockets
+        $dsns[] = "mysql:host=127.0.0.1;port={$port};dbname={$db};charset=utf8mb4";
+        foreach (['/var/lib/mysql/mysql.sock', '/tmp/mysql.sock', '/run/mysqld/mysqld.sock', '/var/run/mysqld/mysqld.sock'] as $sock) {
+            if (@file_exists($sock)) {
+                $dsns[] = "mysql:unix_socket={$sock};dbname={$db};charset=utf8mb4";
+            }
+        }
+        $dsns[] = "mysql:host=localhost;dbname={$db};charset=utf8mb4";
+    } else {
+        $dsns[] = "mysql:host={$host};port={$port};dbname={$db};charset=utf8mb4";
+    }
+
+    $pdo = null;
+    $lastErr = null;
+    foreach ($dsns as $dsn) {
+        try {
+            $pdo = new PDO($dsn, $user, $pass, $opts);
+            break;
+        } catch (PDOException $e) {
+            $lastErr = $e;
+        }
+    }
+    if ($pdo === null) {
+        throw $lastErr ?? new RuntimeException('de_mirror_pdo_connect_failed');
+    }
     $pdo->exec("SET FOREIGN_KEY_CHECKS = 0; SET @change_log_suppress = 1; SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';");
     return $pdo;
 }

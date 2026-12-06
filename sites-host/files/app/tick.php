@@ -30,10 +30,10 @@ try {
     $ping = dh_state()['ping']['at'] ?? '';
     if ($ping === '' || time() - strtotime($ping) > 1800) dh_ping();
     dh_dumps_cleanup();
-    try { da_provision_tick(); } catch (Throwable $e) { dh_state_set('da_provision_error', substr($e->getMessage(), 0, 200)); }
-    try { de_mirror_sync_tick(); } catch (Throwable $e) { dh_state_set('de_mirror_error', substr($e->getMessage(), 0, 200)); }
-    try { db_parity_audit_tick(); } catch (Throwable $e) { dh_state_set('db_parity_error', substr($e->getMessage(), 0, 200)); }
-    try { stylist_admin_tick(); } catch (Throwable $e) { dh_state_set('stylist_admin_error', substr($e->getMessage(), 0, 200)); }
+    try { da_provision_tick(); dh_state_set('da_provision_error', null); } catch (Throwable $e) { dh_state_set('da_provision_error', substr($e->getMessage(), 0, 200)); }
+    try { de_mirror_sync_tick(); dh_state_set('de_mirror_error', null); } catch (Throwable $e) { dh_state_set('de_mirror_error', substr($e->getMessage(), 0, 200)); }
+    try { db_parity_audit_tick(); dh_state_set('db_parity_error', null); } catch (Throwable $e) { dh_state_set('db_parity_error', substr($e->getMessage(), 0, 200)); }
+    try { stylist_admin_tick(); dh_state_set('stylist_admin_error', null); } catch (Throwable $e) { dh_state_set('stylist_admin_error', substr($e->getMessage(), 0, 200)); }
     try { dh_phone_backup(); } catch (Throwable $e) { dh_state_set('phone_backup_error', substr($e->getMessage(), 0, 200)); }
     try { dh_weekly_tg_backup(); } catch (Throwable $e) { dh_state_set('weekly_tg_backup_error', substr($e->getMessage(), 0, 200)); }   // weekly automatic DB backup to Telegram (BKP-01, zero AI)
     try { dh_iran_host_manifest_tick(); } catch (Throwable $e) { dh_state_set('iran_manifest_error', substr($e->getMessage(), 0, 200)); }   // incremental Iran-host manifest (BKP-04-03 / Step 182)
