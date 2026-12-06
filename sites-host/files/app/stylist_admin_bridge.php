@@ -317,10 +317,15 @@ function stylist_admin_publish_snapshot(bool $forceReleases = false, ?string $co
         ],
     ];
 
-    $ctrlDir = $controlVarOverride ?? (function_exists('pb_control_var') ? pb_control_var() : '');
+    $ctrlDirs = $controlVarOverride !== null
+        ? [$controlVarOverride]
+        : (function_exists('pb_control_vars') ? pb_control_vars() : (function_exists('pb_control_var') ? [pb_control_var()] : []));
     $published = false;
-    if ($ctrlDir !== '' && is_dir($ctrlDir)) {
-        $published = stylist_admin_atomic_json($ctrlDir . '/stylist-admin-state.json', $snapshot);
+    foreach ($ctrlDirs as $ctrlDir) {
+        if ($ctrlDir === '' || !is_dir($ctrlDir)) continue;
+        if (stylist_admin_atomic_json($ctrlDir . '/stylist-admin-state.json', $snapshot)) {
+            $published = true;
+        }
         if (is_array($parity7) && is_array($parity7['days'] ?? null)) {
             $normDays = [];
             foreach ($parity7['days'] as $row) {
@@ -445,28 +450,35 @@ function stylist_admin_execute_action(array $req, ?callable $bridgeFn = null, ?c
     ];
 }
 
-/** Drain queued Control App actions from control.hohedoc.ir/var/stylist-admin-req/. */
+/** Drain queued Control App actions from all sibling control.<domain>/var/stylist-admin-req/ dirs (hohe1.ir + hohedoc.ir). */
 function stylist_admin_process_queue(?string $controlVarOverride = null, ?callable $bridgeFn = null, ?callable $parityFn = null): array {
-    $ctrlDir = $controlVarOverride ?? (function_exists('pb_control_var') ? pb_control_var() : '');
-    if ($ctrlDir === '' || !is_dir($ctrlDir)) return ['processed' => 0];
-    $reqDir = $ctrlDir . '/stylist-admin-req';
-    if (!is_dir($reqDir)) return ['processed' => 0];
+    $ctrlDirs = $controlVarOverride !== null
+        ? [$controlVarOverride]
+        : (function_exists('pb_control_vars') ? pb_control_vars() : (function_exists('pb_control_var') ? [pb_control_var()] : []));
+    $validDirs = array_values(array_filter($ctrlDirs, fn($d) => $d !== '' && is_dir($d)));
+    if (!$validDirs) return ['processed' => 0];
 
-    $files = glob($reqDir . '/*.json') ?: [];
-    sort($files);
     $processed = 0;
     $last = null;
 
-    foreach ($files as $f) {
-        $req = stylist_admin_read_json($f, null);
-        @unlink($f);
-        if (!is_array($req)) continue;
-        $last = stylist_admin_execute_action($req, $bridgeFn, $parityFn);
-        stylist_admin_atomic_json($ctrlDir . '/stylist-admin-last-action.json', $last);
-        if (function_exists('dh_log')) {
-            dh_log('stylist-admin ' . ($last['action'] ?? '') . ' id=' . ($last['id'] ?? '') . ' ok=' . (!empty($last['ok']) ? '1' : '0'));
+    foreach ($validDirs as $ctrlDir) {
+        $reqDir = $ctrlDir . '/stylist-admin-req';
+        if (!is_dir($reqDir)) continue;
+        $files = glob($reqDir . '/*.json') ?: [];
+        sort($files);
+        foreach ($files as $f) {
+            $req = stylist_admin_read_json($f, null);
+            @unlink($f);
+            if (!is_array($req)) continue;
+            $last = stylist_admin_execute_action($req, $bridgeFn, $parityFn);
+            foreach ($validDirs as $dstDir) {
+                stylist_admin_atomic_json($dstDir . '/stylist-admin-last-action.json', $last);
+            }
+            if (function_exists('dh_log')) {
+                dh_log('stylist-admin ' . ($last['action'] ?? '') . ' id=' . ($last['id'] ?? '') . ' ok=' . (!empty($last['ok']) ? '1' : '0'));
+            }
+            $processed++;
         }
-        $processed++;
     }
     return ['processed' => $processed, 'last' => $last];
 }

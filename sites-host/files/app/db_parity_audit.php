@@ -277,23 +277,28 @@ function db_parity_update_7day(array $prevLedger, string $jalaliDay, array $cmp,
     ];
 }
 
-/** Write Control App readable status & 7-day ledger into control.hohedoc.ir/var/ (same bridge as phone-backup.php). */
+/** Write Control App readable status & 7-day ledger into all sibling control.<domain>/var/ dirs (hohe1.ir + hohedoc.ir). */
 function db_parity_publish_to_control(array $controlPayload, array $ledger7): bool {
-    if (!function_exists('pb_control_var')) return false;
-    $dir = pb_control_var();
-    if (!is_dir($dir)) return false;
-    $ok1 = false;
-    $f1 = $dir . '/db-parity-state.json';
-    if (@file_put_contents($f1 . '.tmp', json_encode($controlPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false) {
-        @chmod($f1 . '.tmp', 0644);
-        $ok1 = @rename($f1 . '.tmp', $f1);
+    $dirs = function_exists('pb_control_vars')
+        ? pb_control_vars()
+        : (function_exists('pb_control_var') ? [pb_control_var()] : []);
+    $anyOk = false;
+    foreach ($dirs as $dir) {
+        if ($dir === '' || !is_dir($dir)) continue;
+        $ok1 = false;
+        $f1 = $dir . '/db-parity-state.json';
+        if (@file_put_contents($f1 . '.tmp', json_encode($controlPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false) {
+            @chmod($f1 . '.tmp', 0644);
+            $ok1 = @rename($f1 . '.tmp', $f1);
+        }
+        $f2 = $dir . '/db-parity-7day.json';
+        if (@file_put_contents($f2 . '.tmp', json_encode($ledger7, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false) {
+            @chmod($f2 . '.tmp', 0644);
+            @rename($f2 . '.tmp', $f2);
+        }
+        if ($ok1) $anyOk = true;
     }
-    $f2 = $dir . '/db-parity-7day.json';
-    if (@file_put_contents($f2 . '.tmp', json_encode($ledger7, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false) {
-        @chmod($f2 . '.tmp', 0644);
-        @rename($f2 . '.tmp', $f2);
-    }
-    return $ok1;
+    return $anyOk;
 }
 
 /** CLI-only: called from tick.php (every 30 min) or on-demand from stylist_admin_bridge.php (db_parity_now). */

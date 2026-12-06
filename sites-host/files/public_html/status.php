@@ -25,5 +25,9 @@ echo json_encode([
     'editbus' => $st['editbus'] ?? (object) [],
     'mysites' => $st['mysites'] ?? (object) [],          // daily encrypted DB backup to My-Sites (app/mysites.php)
     'mysites_error' => $st['mysites_error'] ?? null,
+    'de_mirror_error' => $st['de_mirror_error'] ?? null,
+    'db_parity_error' => $st['db_parity_error'] ?? null,
+    'stylist_admin_error' => $st['stylist_admin_error'] ?? null,
+    'da_provision_error' => $st['da_provision_error'] ?? null,
     'requests_seen' => count($st['done'] ?? []),
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);

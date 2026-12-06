@@ -11,18 +11,46 @@ const PB_CHAT_ID = '-1004449841183';             // Â«Backup Database redliliumÂ
 const PB_MAX_BYTES = 49 * 1024 * 1024;           // Bot API upload limit is 50 MB
 define('PB_TG_API', getenv('PB_TG_API') ?: 'https://api.telegram.org');   // overridable only for the local test
 
+function pb_control_vars(): array {
+    $root = (string) (realpath(DH_ROOT) ?: DH_ROOT);
+    $parent = dirname($root);
+    $base = basename($root);
+    $cands = [];
+    if (preg_match('/^sites\.(.+)$/', $base, $m)) {
+        $cands[] = $parent . '/control.' . $m[1] . '/var';
+    }
+    $cands[] = $parent . '/control.hohe1.ir/var';
+    $cands[] = $parent . '/control.hohedoc.ir/var';
+    $out = [];
+    foreach (array_values(array_unique($cands)) as $d) {
+        if (@is_dir($d)) $out[] = $d;
+    }
+    return $out ?: [$cands[0]];
+}
+
 function pb_control_var(): string {
-    return dirname((string) realpath(DH_ROOT)) . '/control.hohedoc.ir/var';
+    return pb_control_vars()[0];
 }
 
 function pb_bot_token(): string {
     // Borrowed from trainer's secret files, like ops and routine do (cron only; the web side cannot see them).
-    $dir = dirname((string) realpath(DH_ROOT)) . '/trainer.hohedoc.ir';
-    $files = array_merge([$dir . '/secrets.php'], glob($dir . '/secrets-extra*.php') ?: []);
-    foreach (array_reverse($files) as $p) {
-        if (!@is_file($p)) continue;
-        $t = include $p;
-        if (is_array($t) && !empty($t['TELEGRAM_BOT_TOKEN'])) return (string) $t['TELEGRAM_BOT_TOKEN'];
+    $root = (string) (realpath(DH_ROOT) ?: DH_ROOT);
+    $parent = dirname($root);
+    $base = basename($root);
+    $dirs = [];
+    if (preg_match('/^sites\.(.+)$/', $base, $m)) {
+        $dirs[] = $parent . '/trainer.' . $m[1];
+    }
+    $dirs[] = $parent . '/trainer.hohe1.ir';
+    $dirs[] = $parent . '/trainer.hohedoc.ir';
+    foreach (array_values(array_unique($dirs)) as $dir) {
+        if (!@is_dir($dir)) continue;
+        $files = array_merge([$dir . '/secrets.php'], glob($dir . '/secrets-extra*.php') ?: []);
+        foreach (array_reverse($files) as $p) {
+            if (!@is_file($p)) continue;
+            $t = include $p;
+            if (is_array($t) && !empty($t['TELEGRAM_BOT_TOKEN'])) return (string) $t['TELEGRAM_BOT_TOKEN'];
+        }
     }
     return '';
 }
