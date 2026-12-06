@@ -62,10 +62,17 @@ LOCK="/tmp/hohe1-all-tick.lock"
 exec 9>"$LOCK"
 flock -n 9 || exit 0
 PHP_BIN="$(command -v php || echo /usr/bin/php)"
+pids=()
 for s in ops sites control apps studio tg trainer routine; do
   d="$BASE/${s}.hohedoc.ir/deploy.php"
   [ -f "$d" ] || continue
-  timeout 120 "$PHP_BIN" "$d" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s rc=$?" >> "$LOG"
+  (
+    timeout 120 "$PHP_BIN" "$d" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s rc=$?" >> "$LOG"
+  ) &
+  pids+=($!)
+done
+for pid in "${pids[@]}"; do
+  wait "$pid" || true
 done
 # Keep log bounded to last 500 lines
 if [ -f "$LOG" ] && [ "$(wc -l < "$LOG")" -gt 1000 ]; then
