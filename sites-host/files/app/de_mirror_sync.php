@@ -257,30 +257,42 @@ function de_mirror_open_pdo(): ?PDO {
 
     $dsns = [];
     if ($host === 'localhost') {
-        // DirectAdmin CLI PHP often lacks the default unix socket path in php.ini; prefer TCP 127.0.0.1, then sockets
-        $dsns[] = "mysql:host=127.0.0.1;port={$port};dbname={$db};charset=utf8mb4";
-        foreach (['/var/lib/mysql/mysql.sock', '/tmp/mysql.sock', '/run/mysqld/mysqld.sock', '/var/run/mysqld/mysqld.sock'] as $sock) {
-            if (@file_exists($sock)) {
-                $dsns[] = "mysql:unix_socket={$sock};dbname={$db};charset=utf8mb4";
+        $sockCands = array_filter([
+            trim((string) ini_get('pdo_mysql.default_socket')),
+            trim((string) ini_get('mysqli.default_socket')),
+            '/var/lib/mysql/mysql.sock',
+            '/var/run/mysqld/mysqld.sock',
+            '/run/mysqld/mysqld.sock',
+            '/tmp/mysql.sock',
+            '/usr/local/mysql/data/mysql.sock',
+            '/home/mysql/mysql.sock',
+        ]);
+        foreach (['/var/run/*/*.sock', '/run/*/*.sock', '/tmp/*sql*.sock', '/var/lib/mysql/*.sock'] as $pat) {
+            foreach (glob($pat) ?: [] as $g) $sockCands[] = $g;
+        }
+        foreach (array_values(array_unique($sockCands)) as $sock) {
+            if ($sock !== '' && @file_exists($sock)) {
+                $dsns['sock:' . $sock] = "mysql:unix_socket={$sock};dbname={$db};charset=utf8mb4";
             }
         }
-        $dsns[] = "mysql:host=localhost;dbname={$db};charset=utf8mb4";
+        $dsns['tcp:127.0.0.1'] = "mysql:host=127.0.0.1;port={$port};dbname={$db};charset=utf8mb4";
+        $dsns['localhost']     = "mysql:host=localhost;dbname={$db};charset=utf8mb4";
     } else {
-        $dsns[] = "mysql:host={$host};port={$port};dbname={$db};charset=utf8mb4";
+        $dsns['host:' . $host] = "mysql:host={$host};port={$port};dbname={$db};charset=utf8mb4";
     }
 
     $pdo = null;
-    $lastErr = null;
-    foreach ($dsns as $dsn) {
+    $errs = [];
+    foreach ($dsns as $label => $dsn) {
         try {
             $pdo = new PDO($dsn, $user, $pass, $opts);
             break;
         } catch (PDOException $e) {
-            $lastErr = $e;
+            $errs[] = $label . '=>' . $e->getMessage();
         }
     }
     if ($pdo === null) {
-        throw $lastErr ?? new RuntimeException('de_mirror_pdo_connect_failed');
+        throw new RuntimeException(implode(' | ', $errs) ?: 'de_mirror_pdo_connect_failed');
     }
     $pdo->exec("SET FOREIGN_KEY_CHECKS = 0; SET @change_log_suppress = 1; SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';");
     return $pdo;
