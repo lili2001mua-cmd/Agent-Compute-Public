@@ -1,7 +1,7 @@
 {
-  "version": "20261204202512",
+  "version": "20261206094028",
   "files": {
-    "app/drive_accounts.php": "2756d3bbf076229c17bca88e2d1bac0440cbd53569b048ab458d798020e1d242",
+    "app/drive_accounts.php": "7f90a4f64291d060ae0dc9db305f9d7da87765defd8dbc810c41fd0558edcf7f",
     "app/drive_migrate.php": "e6d7626afd2c545c7615e9d162b1b878d57773b874bd05a85c69d3d71f074fb1",
     "app/hfmcp.php": "7c233b95cc1ea33354f6ddd0e4696114f5558ca99b68b7353bdc242f2b1b164c",
     "app/jobs.php": "3c8f75ca9c9aea153c3e996a59cd627fa886c788c76a3692fcb63c9c262f8478",
@@ -10,6 +10,7 @@
     "app/my_sites.php": "25e9f00c73037a1ff4deb29a616953a620c3aaf005716c6bd5f0c5f39d07b026",
     "app/tick.php": "edee71762523f9cb1ec43a8799794c6f5f35c0420015db59f10e3ca0795a0445",
     "app/vault-sync.php": "c3b1428185e234e42e0cbd937c144edbd29811e778bba9f800c597ff83b4fbbd",
+    "public_html/.user.ini": "4c07d6086e6328825f4fc9eef918f111c4c2f8acb8cad19644002cb23f340cf8",
     "public_html/drive-login.php": "bd7d59c947eb260bd1922bf211004a170afe2d146b1d34383c6e69988338f675",
     "public_html/get.php": "06fcdee8bc93fd4c3686e50451a8af029f4250fc4094bcd65db271222576c49e",
     "public_html/hf-login.php": "92820e0944d2fa3dfc0b41b221303ad50d6048a9d9b8adc8de2af6c735115561",

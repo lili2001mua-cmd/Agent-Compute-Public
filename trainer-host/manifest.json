@@ -1,18 +1,19 @@
 {
-  "version": "20261204202513",
+  "version": "20261206094028",
   "files": {
     "app/bot.php": "61402824c3b603549b7e61f832c114e608e1e72ab78326291e881196b4ee6484",
     "app/cleanup.flag": "6294eb7eb827d85a346aa68d7549895a57d9529287c67c04dbfa491dd8612216",
     "app/gh.php": "0f955939206de87c5747f0789577eced5c87e7b188d21ac9605c1277220c18fc",
     "app/jobs/channels.php": "18051b70aa889bc426418d58ab383511ce927acfdbf01add05c84b5dbc87bc92",
     "app/jobs/cleanup-spike.php": "85c724422b572d7c38f4e62b18a150fae03483e1b2f5317c1d4f9252d102ccdc",
-    "app/jobs/pool-watch.php": "d3a071b6658dba5212bb65ec5d2f8dffdb05ba05ff57728883387e2a66b2e82b",
+    "app/jobs/pool-watch.php": "ed0508dc8219c19e60f9ee0779d6ddc6a30267972ea8743f901b78c82692fe9c",
     "app/jobs/schedule.php": "e6e11af022c0ecfc9711d3949c2eca34e43a786723f67f8d6880514afff85b14",
     "app/jobs/secrets-move.php": "bdf88b0d7687aa688f38ee6042c9e40f7b7b5e938f24d9cf1abf4e3d86a10381",
     "app/lib.php": "4624cf40c076e9951f01ff922c0a4cc7843b0be71f4798a447c2bc7270229227",
     "app/secrets-move.flag": "d15d7ff8a85f89600e977f794b77df6faa96868b00785c635b68396326feaa0e",
     "app/tick.php": "660550463edadb2c8f0e6d3b7d8572c015d74ea56e14da978cbdc92c5fa05697",
     "app/vault-sync.php": "c3b1428185e234e42e0cbd937c144edbd29811e778bba9f800c597ff83b4fbbd",
+    "public_html/.user.ini": "4c07d6086e6328825f4fc9eef918f111c4c2f8acb8cad19644002cb23f340cf8",
     "public_html/index.php": "c704f3cf59916ebba53ce53ece00db162fc354f3c36067af285bb27545bbeab8",
     "public_html/run.php": "a5fa3f6bef2aa840b536b459bc26626f1d1bf125a4429928ffae643e59d4e63b",
     "public_html/status.php": "77ea27034d5b1bbf4b4fc86d66444e656dd59a14aeb0e2d0cfb62a1b306235a4"

@@ -1,5 +1,5 @@
 {
-  "version": "20261204202511",
+  "version": "20261206094028",
   "files": {
     "app/ai-dispatch.php": "7ca7b54bf0d632e9e197f8be17188efd645bae728233c9ad8b78319765c0ca22",
     "app/dispatch.flag": "dc083dbe056a217097b6d6aba9e34f057b5f728b2fa63d0099a5e3c3f297cb5a",
@@ -11,6 +11,7 @@
     "app/tick.php": "ae312af490ed6c78c590a9a0d3d4ec0131e13194debd6aa50f8d791fc5c1a8a7",
     "app/vault-sync.php": "c3b1428185e234e42e0cbd937c144edbd29811e778bba9f800c597ff83b4fbbd",
     "public_html/.htaccess": "43d17cc38be53900cb3c677a197aa0c1ba8fc4cf2c5190674dccaaf07bc90fbb",
+    "public_html/.user.ini": "4c07d6086e6328825f4fc9eef918f111c4c2f8acb8cad19644002cb23f340cf8",
     "public_html/beat.php": "71ae6edc8fb2789d7e8612d50ea2b37a07102255021c9c5924c668ecc13857e3",
     "public_html/index.php": "b02e4ccab808c904c616f27abc882fd0bcdb5eab5cc5bc8f1de5578fc5948e33",
     "public_html/intake.php": "a64a9a75e77df9febecd002e9bd77ad61e740ffcd09c24f73b2086d0689ccee6",
