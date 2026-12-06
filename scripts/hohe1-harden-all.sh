@@ -81,10 +81,10 @@ chmod 0640 "$BASE/unified-tick.log"
 echo "==> 4/5 Replacing fragmented root hohedoc crons with ONE www-data cron (every 5 min)"
 # Remove old root cron entries that ran /var/www/hohedoc/*/deploy.php (keep everything else intact)
 if crontab -l >/dev/null 2>&1; then
-  crontab -l 2>/dev/null | grep -v '/var/www/hohedoc/.*deploy\.php' | crontab - || true
+  (crontab -l 2>/dev/null | grep -v '/var/www/hohedoc/.*deploy\.php' || true) | crontab - || true
 fi
 # Install single www-data cron
-(crontab -u www-data -l 2>/dev/null | grep -v 'hohe1-all-tick\.sh'; echo "*/5 * * * * $RUNNER") | crontab -u www-data -
+((crontab -u www-data -l 2>/dev/null || true) | grep -v 'hohe1-all-tick\.sh' || true; echo "*/5 * * * * $RUNNER") | crontab -u www-data -
 echo "  [ok] www-data crontab installed:"
 crontab -u www-data -l | grep 'hohe1-all-tick'
 
