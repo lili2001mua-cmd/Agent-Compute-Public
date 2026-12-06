@@ -474,3 +474,33 @@ function app_fetch_cleanup(): void {
     }
 }
 
+/** Inline: stage a signed .apk/.aab/.zip directly into apps_out_dir for 24h direct download via get.php (independent of Drive). */
+function job_app_stage(array $a): array {
+    $f = $_FILES['file'] ?? null;
+    if (!is_array($f) || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) {
+        throw new RuntimeException('no file (POST multipart field "file", ≤64MB)');
+    }
+    $size = (int) ($f['size'] ?? 0);
+    if ($size <= 0 || $size > 64 * 1024 * 1024) throw new RuntimeException('file size out of range (1B..64MB)');
+    $name = basename((string) ($a['name'] ?? ($f['name'] ?? 'app-release.apk')));
+    if (!preg_match('/^[A-Za-z0-9._-]{1,120}\.(?:zip|apk|aab)$/i', $name)) throw new RuntimeException('bad filename');
+    $tok = apps_new_token();
+    $dir = apps_out_dir($tok);
+    mkdir($dir, 0700, true);
+    $dest = "$dir/$name";
+    if (!move_uploaded_file($f['tmp_name'], $dest)) { apps_rrmdir($dir); throw new RuntimeException('stage write failed'); }
+    $md5 = md5_file($dest);
+    $wantMd5 = strtolower(trim((string) ($a['md5'] ?? '')));
+    if ($wantMd5 !== '' && $md5 !== $wantMd5) { apps_rrmdir($dir); throw new RuntimeException('md5 mismatch'); }
+    file_put_contents("$dir/.expires", (string) (time() + APP_FETCH_TTL));
+    $appsHost = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
+    if (!in_array($appsHost, ['apps.hohedoc.ir', 'apps.hohe1.ir'], true)) {
+        $appsHost = basename(realpath(APPS_ROOT) ?: APPS_ROOT);
+    }
+    if (!in_array($appsHost, ['apps.hohedoc.ir', 'apps.hohe1.ir'], true)) $appsHost = 'apps.hohe1.ir';
+    $url = 'https://' . $appsHost . '/get.php?t=' . $tok . '&f=' . rawurlencode($name);
+    apps_log('app-stage', "$name ($size bytes) -> $tok");
+    return ['name' => $name, 'bytes' => $size, 'md5' => $md5, 'expires_in_hours' => APP_FETCH_TTL / 3600, 'url' => $url];
+}
+
+
