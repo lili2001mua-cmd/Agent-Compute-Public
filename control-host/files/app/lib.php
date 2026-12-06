@@ -24,6 +24,15 @@ if (!function_exists('hv_owner')) {
 if (!function_exists('hv_repo')) {
     function hv_repo(string $repoName, string $root = ''): string { return hv_owner($root) . '/' . ltrim($repoName, '/'); }
 }
+if (!function_exists('hv_align_web_owner')) {
+    function hv_align_web_owner(string $path, int $mode = 0640): void {
+        @chmod($path, $mode);
+        if (function_exists('posix_geteuid') && @posix_geteuid() === 0) {
+            @chown($path, 'www-data');
+            @chgrp($path, 'www-data');
+        }
+    }
+}
 
 const CTL_ROOT = __DIR__ . '/..';
 if (!defined('CTL_REPO')) define('CTL_REPO', hv_repo('Agent-Project-Backup', CTL_ROOT));   // dynamic owner from holding-vault/gh-app.json
@@ -52,6 +61,9 @@ function ctl_vault_file(): string {
 /** Cron only: refresh GitHub App token if configured, sync active owner, and copy W-HOST into var/gh-token.php. */
 function ctl_vault_sync(): string {
     if (PHP_SAPI !== 'cli') return 'web';
+    $varDir = CTL_ROOT . '/var';
+    if (!is_dir($varDir)) @mkdir($varDir, 0750, true);
+    hv_align_web_owner($varDir, 0750);
     $vdir = hv_vault_dir(CTL_ROOT);
     if ($vdir !== null) {
         hv_app_refresh_if_needed($vdir);
@@ -60,8 +72,10 @@ function ctl_vault_sync(): string {
     $ownerDst = ctl_var('gh-owner.txt');
     if (!is_file($ownerDst) || trim((string) @file_get_contents($ownerDst)) !== $owner) {
         file_put_contents($ownerDst . '.tmp', $owner . "\n", LOCK_EX);
-        @chmod($ownerDst . '.tmp', 0600);
+        hv_align_web_owner($ownerDst . '.tmp', 0640);
         rename($ownerDst . '.tmp', $ownerDst);
+    } else {
+        hv_align_web_owner($ownerDst, 0640);
     }
     $f = ctl_vault_file();
     if (!is_readable($f)) return 'vault missing';
@@ -72,9 +86,16 @@ function ctl_vault_sync(): string {
     $body = "<?php return '" . $t . "';\n";
     if (!is_file($dst) || file_get_contents($dst) !== $body) {
         file_put_contents($dst . '.tmp', $body, LOCK_EX);
-        chmod($dst . '.tmp', 0600);
+        hv_align_web_owner($dst . '.tmp', 0640);
         rename($dst . '.tmp', $dst);
         ctl_log('gh token refreshed from vault');
+    } else {
+        hv_align_web_owner($dst, 0640);
+    }
+    // Keep web-shared runtime state readable/writable by www-data even when created by root cron
+    foreach (['app-door-key.json', 'deployed.json', 'last-tick.json', 'vault.json', 'nonces.json', 'nonces.lock', 'control.log'] as $wf) {
+        $p = $varDir . '/' . $wf;
+        if (is_file($p)) hv_align_web_owner($p, 0640);
     }
     return 'ok';
 }
@@ -123,7 +144,10 @@ function ctl_status_payload(?array $deployed, ?array $lastTick, ?array $vault, b
 
 function ctl_var(string $name): string {
     $dir = CTL_ROOT . '/var';
-    if (!is_dir($dir)) mkdir($dir, 0700, true);
+    if (!is_dir($dir)) {
+        mkdir($dir, 0750, true);
+        hv_align_web_owner($dir, 0750);
+    }
     return $dir . '/' . $name;
 }
 
@@ -136,11 +160,14 @@ function ctl_json_read(string $name, $default) {
 function ctl_json_write(string $name, $data): void {
     $f = ctl_var($name);
     file_put_contents($f . '.tmp', json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+    hv_align_web_owner($f . '.tmp', 0640);
     rename($f . '.tmp', $f);
 }
 
 function ctl_log(string $s): void {
-    file_put_contents(ctl_var('control.log'), gmdate('c') . ' ' . $s . "\n", FILE_APPEND | LOCK_EX);
+    $f = ctl_var('control.log');
+    file_put_contents($f, gmdate('c') . ' ' . $s . "\n", FILE_APPEND | LOCK_EX);
+    if (PHP_SAPI === 'cli') hv_align_web_owner($f, 0640);
 }
 
 /** GitHub REST call. Returns [code, decoded-json-or-null, raw]. */
@@ -183,12 +210,13 @@ function ctl_app_key_raw(?string $overrideDoorKey = null): ?string {
         $c = @json_decode((string) @file_get_contents($cache), true);
         if (is_array($c) && ($c['at'] ?? 0) > time() - 3600 && is_string($c['k'] ?? null)) {
             $door = trim($c['k']);
+            if (PHP_SAPI === 'cli') hv_align_web_owner($cache, 0640);
         } else {
             $raw = gh_file(CTL_APP_KEY_PATH);
             if ($raw !== null && strlen(trim($raw)) >= 16) {
                 $door = trim($raw);
                 @file_put_contents($cache . '.tmp', json_encode(['k' => $door, 'at' => time()]), LOCK_EX);
-                @chmod($cache . '.tmp', 0600);
+                hv_align_web_owner($cache . '.tmp', 0640);
                 @rename($cache . '.tmp', $cache);
             } elseif (is_array($c) && is_string($c['k'] ?? null)) {
                 $door = trim($c['k']);

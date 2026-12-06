@@ -38,7 +38,9 @@ const LOG = __DIR__ . '/var/deploy.log';
 $ref = is_file(REF_FILE) ? trim((string) file_get_contents(REF_FILE)) : DEFAULT_REF;
 $raw = 'https://raw.githubusercontent.com/' . REPO . '/' . $ref . '/control-host/';
 
-@mkdir(BASE . '/var', 0700, true);
+@mkdir(BASE . '/var', 0750, true);
+@chmod(BASE . '/var', 0750);
+if (function_exists('posix_geteuid') && @posix_geteuid() === 0) { @chown(BASE . '/var', 'www-data'); @chgrp(BASE . '/var', 'www-data'); }
 $lock = fopen(BASE . '/var/deploy.lock', 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) exit;
 
@@ -79,6 +81,8 @@ foreach ($manifest['files'] as $path => $sha) {
 file_put_contents(BASE . '/var/deployed.json', json_encode([
     'version' => $manifest['version'] ?? '?', 'ref' => $ref, 'at' => gmdate('c'), 'changed' => $changed,
 ]), LOCK_EX);
+@chmod(BASE . '/var/deployed.json', 0640);
+if (function_exists('posix_geteuid') && @posix_geteuid() === 0) { @chown(BASE . '/var/deployed.json', 'www-data'); @chgrp(BASE . '/var/deployed.json', 'www-data'); }
 if ($changed) logline("deployed version=" . ($manifest['version'] ?? '?') . " changed=$changed");
 
 // One cron line runs both: deploy, then the status tick (the user adds no second cron).

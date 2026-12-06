@@ -1,5 +1,5 @@
 {
-  "version": "20261204202511",
+  "version": "20261206055009",
   "files": {
     "app/ai-routing.php": "ab10eb5e042186fc81f67b31507ae9b126f873956da2e0f5677a60e89692f94b",
     "app/ai-vault.php": "1007ae7e6f0379e3f8ff2e9885425536fa0d7b7687f85a401657a295511ae3c2",
@@ -11,7 +11,7 @@
     "app/github_migrate.php": "2096cf7e2dda677c52fe4eaf275d971e90b981467c3fdff8778e93643107a2c5",
     "app/hub_gate.php": "110e9ff91e9e1cc21e258ef17c97670cbb37a8eb46634fddc15dea95c9b4dd19",
     "app/infra.php": "ebe539af91f90492805f6ae4146ae4ede7421262acc89f81aa28401bbdcc621c",
-    "app/lib.php": "b689933cd52f94f727e3231c7c3ed71bf3af9c6fb605210ce64a4ba71063c99c",
+    "app/lib.php": "0fc8a3f88e68c44edaa0138efb2c929ba322dd89b97395aa5a20bc903832ce1d",
     "app/primary_anchor.php": "dbdefcc6d5fe2d4e193e7ef55abcd55b4a646f7cd4a42ab1a915a1bd08bd3403",
     "app/projects.php": "8e480f6faeca9f17a46cb36e677c8dd5f8d073f944359a4ac8a077e4448921f5",
     "app/reports.php": "b2be6da1ee9fa7737b25c92ce39768fed2254433eb8542c91cde12069ea20508",

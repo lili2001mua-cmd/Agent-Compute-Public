@@ -59,6 +59,19 @@ ok(ctl_auth('status', '', $door) === null, 'first request with nonce accepted');
 sign_req('tablet3', 'status', '', $appKey, $fixedNonce);
 ok(ctl_auth('status', '', $door) === 'replay', 'replayed nonce rejected');
 
+// 6. Web-shared var files are aligned to 0640 (readable by www-data when cron runs as root)
+$cacheFile = $tmp . '/var/app-door-key.json';
+file_put_contents($cacheFile, json_encode(['k' => $door, 'at' => time()]));
+chmod($cacheFile, 0600);
+$fromCache = ctl_app_key_raw();
+ok($fromCache === $appKey, 'ctl_app_key_raw reads cached door key');
+clearstatcache(true, $cacheFile);
+ok((fileperms($cacheFile) & 0777) === 0640, 'app-door-key.json aligned to 0640 for www-data');
+
+ctl_json_write('vault.json', ['state' => 'ok', 'at' => time()]);
+clearstatcache(true, $tmp . '/var/vault.json');
+ok((fileperms($tmp . '/var/vault.json') & 0777) === 0640, 'ctl_json_write aligns vault.json to 0640');
+
 // Cleanup
 foreach (glob($tmp . '/var/*') ?: [] as $f) @unlink($f);
 @rmdir($tmp . '/var'); @rmdir($tmp);
