@@ -600,10 +600,44 @@ function stylist_arvan_s3_creds(): array {
     $secrets = function_exists('dh_secrets') ? dh_secrets() : [];
     $ak = trim((string) ($secrets['ARVAN_S3_ACCESS_KEY'] ?? ''));
     $sk = trim((string) ($secrets['ARVAN_S3_SECRET_KEY'] ?? ''));
-    if (($ak === '' || $sk === '') && function_exists('da_vault_dir') && da_vault_dir()) {
-        $vS3 = stylist_admin_read_json(da_vault_dir() . '/arvan-s3.json', []);
-        $ak = $ak ?: trim((string) ($vS3['access_key'] ?? ''));
-        $sk = $sk ?: trim((string) ($vS3['secret_key'] ?? ''));
+    if ($ak !== '' && $sk !== '') {
+        return [$ak, $sk];
+    }
+
+    $vaultDirs = [];
+    if (function_exists('da_vault_dir') && da_vault_dir()) {
+        $vaultDirs[] = da_vault_dir();
+    }
+    if (function_exists('hv_vault_dir') && hv_vault_dir()) {
+        $vaultDirs[] = hv_vault_dir();
+    }
+    if (defined('DH_ROOT')) {
+        $domainsDir = dirname(DH_ROOT);
+        foreach (glob($domainsDir . '/*/holding-vault') ?: [] as $candDir) {
+            if (is_dir($candDir)) $vaultDirs[] = $candDir;
+        }
+        $parentVault = dirname($domainsDir) . '/holding-vault';
+        if (is_dir($parentVault)) $vaultDirs[] = $parentVault;
+    }
+
+    foreach (array_unique($vaultDirs) as $vdir) {
+        foreach (['arvan-s3-stylistcrm.php', 'arvan-s3.php'] as $phpName) {
+            $p = $vdir . '/' . $phpName;
+            if (!is_file($p)) continue;
+            $cfg = @include $p;
+            if (!is_array($cfg)) continue;
+            $ak = $ak ?: trim((string) ($cfg['access_key'] ?? $cfg['ARVAN_S3_ACCESS_KEY'] ?? $cfg['access'] ?? $cfg['key'] ?? ''));
+            $sk = $sk ?: trim((string) ($cfg['secret_key'] ?? $cfg['ARVAN_S3_SECRET_KEY'] ?? $cfg['secret'] ?? ''));
+            if ($ak !== '' && $sk !== '') return [$ak, $sk];
+        }
+        foreach (['arvan-s3.json', 'arvan-s3-stylistcrm.json'] as $jsonName) {
+            $p = $vdir . '/' . $jsonName;
+            if (!is_file($p)) continue;
+            $cfg = stylist_admin_read_json($p, []);
+            $ak = $ak ?: trim((string) ($cfg['access_key'] ?? $cfg['ARVAN_S3_ACCESS_KEY'] ?? $cfg['access'] ?? $cfg['key'] ?? ''));
+            $sk = $sk ?: trim((string) ($cfg['secret_key'] ?? $cfg['ARVAN_S3_SECRET_KEY'] ?? $cfg['secret'] ?? ''));
+            if ($ak !== '' && $sk !== '') return [$ak, $sk];
+        }
     }
     return [$ak, $sk];
 }
