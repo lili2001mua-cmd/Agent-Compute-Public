@@ -125,3 +125,36 @@ function job_drive_list(array $a): array {
     if ($s1 !== 200 || $s2 !== 200) throw new RuntimeException("drive read failed ($s1/$s2)");
     return ['email' => $who['user']['emailAddress'] ?? '', 'quota' => $who['storageQuota'] ?? [], 'root' => $ls['files'] ?? []];
 }
+
+// Seed Drive OAuth files on a fresh host (authenticated door only; never prints secrets).
+function job_drive_seed(array $a): array {
+    $client = @json_decode((string) ($a['client_json'] ?? ''), true);
+    $accData = @json_decode((string) ($a['account_json'] ?? ''), true);
+    $def = @json_decode((string) ($a['default_json'] ?? ''), true);
+    if (!is_array($client) || empty($client['id']) || empty($client['secret'])) throw new RuntimeException('invalid client_json');
+    if (!is_array($accData) || empty($accData['refresh_token'])) throw new RuntimeException('invalid account_json');
+    if (!is_array($def) || empty($def['account']) || empty($def['root'])) throw new RuntimeException('invalid default_json');
+    $acc = da_name((string) $def['account']);
+    $root = trim((string) $def['root']);
+    if (!preg_match('/^[A-Za-z0-9_-]{10,80}$/', $root)) throw new RuntimeException('invalid root id');
+    da_write(studio_var('drive-web-client.json'), [
+        'id' => (string) $client['id'],
+        'secret' => (string) $client['secret'],
+        'saved' => (string) ($client['saved'] ?? gmdate('c')),
+    ]);
+    $dir = studio_var('drive-accounts');
+    if (!is_dir($dir)) mkdir($dir, 0700, true);
+    @chmod($dir, 0700);
+    da_write($dir . '/' . $acc . '.json', [
+        'refresh_token' => (string) $accData['refresh_token'],
+        'email' => (string) ($accData['email'] ?? ''),
+        'connected' => (string) ($accData['connected'] ?? gmdate('c')),
+    ]);
+    da_write(studio_var('drive-default.json'), [
+        'account' => $acc,
+        'root' => $root,
+        'set' => (string) ($def['set'] ?? gmdate('c')),
+    ]);
+    studio_log('drive-accounts', "seeded $acc");
+    return ['account' => $acc, 'root' => $root, 'token_ok' => strlen(drive_token(true)) > 20];
+}
