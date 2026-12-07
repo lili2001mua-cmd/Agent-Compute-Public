@@ -87,6 +87,22 @@ if ($op === 'hub' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     out(200, ['ok' => is_array($hub), 'at' => $c['fetched'] ?? null, 'stale' => (bool) ($c['stale'] ?? false),
         'hub' => $hub, 'session_url' => $c['session_url'] ?? '']);
 }
+if ($op === 'holding_apps' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    // «اپلیکیشن‌های من» (اپ v95): فهرستِ زندهٔ همهٔ اپ‌های هلدینگ از Memory-Software-Builder/holding-apps.json (کشِ ۶۰ ثانیه‌ای)
+    $c = ctl_json_read('holding-apps.json', null);
+    if (!is_array($c) || (time() - (int) ($c['fetched'] ?? 0)) > 60) {
+        $raw = gh_file('Memory-Software-Builder/holding-apps.json');
+        $doc = $raw === null ? null : json_decode($raw, true);
+        if ($raw === null && is_array($c)) {
+            $c['stale'] = true;
+        } else {
+            $c = ['fetched' => time(), 'apps' => is_array($doc['apps'] ?? null) ? $doc['apps'] : [], 'updated_utc' => (string) ($doc['updated_utc'] ?? ''), 'stale' => false];
+            ctl_json_write('holding-apps.json', $c);
+        }
+    }
+    out(200, ['ok' => true, 'at' => $c['fetched'] ?? null, 'stale' => (bool) ($c['stale'] ?? false),
+        'updated_utc' => $c['updated_utc'] ?? '', 'apps' => $c['apps'] ?? []]);
+}
 if ($op === 'trainer-board' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     // computed every 5 minutes by the cron from the trainer's records on GitHub (app/board.php); never written by a session
     $b = @json_decode((string) @file_get_contents(ctl_var('trainer-board') . '/board.json'), true);
