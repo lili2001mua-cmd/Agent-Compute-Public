@@ -545,14 +545,24 @@ function stylist_sign_endpoints_doc(array $doc, string $privPem): array {
     return $doc;
 }
 
-/** Pure PHP AWS Signature Version 4 PUT for ArvanCloud S3 public JSON (zero boto3/python runtime dependency). */
-function stylist_s3_put_public_json(string $endpointHost, string $bucket, string $objectKey, string $body, string $accessKey, string $secretKey, string $region = 'ir-central1'): bool {
+/** Pure PHP AWS Signature Version 4 PUT for ArvanCloud S3 public objects (zero boto3/python runtime dependency). */
+function stylist_s3_put_public(
+    string $endpointHost,
+    string $bucket,
+    string $objectKey,
+    string $body,
+    string $contentType,
+    string $cacheControl,
+    string $accessKey,
+    string $secretKey,
+    string $region = 'ir-central1'
+): bool {
     $amzDate   = gmdate('Ymd\THis\Z');
     $dateStamp = gmdate('Ymd');
     $payloadHash = hash('sha256', $body);
     $uri = '/' . rawurlencode($bucket) . '/' . implode('/', array_map('rawurlencode', explode('/', ltrim($objectKey, '/'))));
-    $canonicalHeaders = "cache-control:public, max-age=60\n"
-        . "content-type:application/json; charset=utf-8\n"
+    $canonicalHeaders = "cache-control:{$cacheControl}\n"
+        . "content-type:{$contentType}\n"
         . "host:{$endpointHost}\n"
         . "x-amz-acl:public-read\n"
         . "x-amz-content-sha256:{$payloadHash}\n"
@@ -571,13 +581,125 @@ function stylist_s3_put_public_json(string $endpointHost, string $bucket, string
 
     [$code] = dh_http('PUT', "https://{$endpointHost}{$uri}", [
         "Authorization: {$authHdr}",
-        "Cache-Control: public, max-age=60",
-        "Content-Type: application/json; charset=utf-8",
+        "Cache-Control: {$cacheControl}",
+        "Content-Type: {$contentType}",
         "x-amz-acl: public-read",
         "x-amz-content-sha256: {$payloadHash}",
         "x-amz-date: {$amzDate}",
-    ], $body, 30);
+    ], $body, 45);
     return ($code >= 200 && $code < 300);
+}
+
+/** Pure PHP AWS Signature Version 4 PUT for ArvanCloud S3 public JSON. */
+function stylist_s3_put_public_json(string $endpointHost, string $bucket, string $objectKey, string $body, string $accessKey, string $secretKey, string $region = 'ir-central1'): bool {
+    return stylist_s3_put_public($endpointHost, $bucket, $objectKey, $body, 'application/json; charset=utf-8', 'public, max-age=60', $accessKey, $secretKey, $region);
+}
+
+/** Load ArvanCloud S3 credentials from secrets or holding vault (never logs or returns secret values). */
+function stylist_arvan_s3_creds(): array {
+    $secrets = function_exists('dh_secrets') ? dh_secrets() : [];
+    $ak = trim((string) ($secrets['ARVAN_S3_ACCESS_KEY'] ?? ''));
+    $sk = trim((string) ($secrets['ARVAN_S3_SECRET_KEY'] ?? ''));
+    if (($ak === '' || $sk === '') && function_exists('da_vault_dir') && da_vault_dir()) {
+        $vS3 = stylist_admin_read_json(da_vault_dir() . '/arvan-s3.json', []);
+        $ak = $ak ?: trim((string) ($vS3['access_key'] ?? ''));
+        $sk = $sk ?: trim((string) ($vS3['secret_key'] ?? ''));
+    }
+    return [$ak, $sk];
+}
+
+/** Upload approved static files to ArvanCloud S3 bucket `stylistcrm-portal` (`stylistcrm.ir`). */
+function stylist_portal_sync_files(array $files): array {
+    [$ak, $sk] = stylist_arvan_s3_creds();
+    if ($ak === '' || $sk === '') {
+        return [503, ['ok' => false, 'error' => 'arvan_s3_credentials_missing']];
+    }
+    if (!$files) {
+        return [400, ['ok' => false, 'error' => 'files list required']];
+    }
+    $mimeMap = [
+        'html'        => ['text/html; charset=utf-8', 'no-cache, must-revalidate'],
+        'js'          => ['application/javascript; charset=utf-8', 'no-cache, must-revalidate'],
+        'css'         => ['text/css; charset=utf-8', 'public, max-age=3600'],
+        'json'        => ['application/json; charset=utf-8', 'no-cache, must-revalidate'],
+        'webmanifest' => ['application/manifest+json; charset=utf-8', 'no-cache, must-revalidate'],
+        'txt'         => ['text/plain; charset=utf-8', 'public, max-age=3600'],
+        'xml'         => ['application/xml; charset=utf-8', 'public, max-age=3600'],
+        'svg'         => ['image/svg+xml', 'public, max-age=604800'],
+        'png'         => ['image/png', 'public, max-age=604800'],
+        'jpg'         => ['image/jpeg', 'public, max-age=604800'],
+        'webp'        => ['image/webp', 'public, max-age=604800'],
+        'woff2'       => ['font/woff2', 'public, max-age=31536000, immutable'],
+    ];
+    $results = [];
+    $allOk = true;
+    foreach ($files as $item) {
+        if (!is_array($item)) continue;
+        $key = ltrim(str_replace('\\', '/', trim((string) ($item['path'] ?? ''))), '/');
+        if ($key === '' || strpos($key, '..') !== false || strpos($key, "\0") !== false) {
+            $results[] = ['path' => $key, 'ok' => false, 'error' => 'invalid_path'];
+            $allOk = false;
+            continue;
+        }
+        $ext = strtolower(pathinfo($key, PATHINFO_EXTENSION));
+        if (!isset($mimeMap[$ext])) {
+            $results[] = ['path' => $key, 'ok' => false, 'error' => 'disallowed_ext'];
+            $allOk = false;
+            continue;
+        }
+        $b64 = (string) ($item['content_b64'] ?? '');
+        $raw = base64_decode($b64, true);
+        if ($raw === false) {
+            $results[] = ['path' => $key, 'ok' => false, 'error' => 'bad_base64'];
+            $allOk = false;
+            continue;
+        }
+        [$ct, $cc] = $mimeMap[$ext];
+        $ok = stylist_s3_put_public('s3.ir-central1.arvanstorage.ir', 'stylistcrm-portal', $key, $raw, $ct, $cc, $ak, $sk);
+        if (!$ok) $allOk = false;
+        $results[] = ['path' => $key, 'ok' => $ok, 'bytes' => strlen($raw), 'sha256' => hash('sha256', $raw)];
+    }
+    return [200, ['ok' => $allOk, 'bucket' => 'stylistcrm-portal', 'results' => $results]];
+}
+
+/** Auto-sync core portal shell files (launch, offline, sw.js) from stylistcrm/main to Arvan S3 when updated. */
+function stylist_admin_sync_portal_shell(): array {
+    if (PHP_SAPI !== 'cli' || !function_exists('dh_var') || !function_exists('dh_gh')) {
+        return ['synced' => false, 'reason' => 'not_cli'];
+    }
+    [$ak, $sk] = stylist_arvan_s3_creds();
+    if ($ak === '' || $sk === '') {
+        return ['synced' => false, 'reason' => 'no_s3_creds'];
+    }
+    $targets = ['launch/index.html', 'offline/index.html', 'sw.js'];
+    $statePath = dh_var('portal-shell-synced.json');
+    $prev = stylist_admin_read_json($statePath, []);
+    $lastAt = (int) ($prev['checked_at'] ?? 0);
+    if ($lastAt > time() - 300) {
+        return ['synced' => false, 'reason' => 'cooldown'];
+    }
+    $hashes = is_array($prev['hashes'] ?? null) ? $prev['hashes'] : [];
+    $toUpload = [];
+    $nextHashes = $hashes;
+    foreach ($targets as $rel) {
+        [$code, $raw] = dh_gh('stylistcrm', 'GET', '/contents/' . dh_enc_path('portal/' . $rel) . '?ref=main', null, 'application/vnd.github.raw');
+        if ($code !== 200 || !is_string($raw) || $raw === '') continue;
+        $sha = hash('sha256', $raw);
+        if (($hashes[$rel] ?? '') !== $sha) {
+            $toUpload[] = ['path' => $rel, 'content_b64' => base64_encode($raw)];
+            $nextHashes[$rel] = $sha;
+        }
+    }
+    if (!$toUpload) {
+        stylist_admin_atomic_json($statePath, ['checked_at' => time(), 'hashes' => $hashes]);
+        return ['synced' => false, 'reason' => 'unchanged'];
+    }
+    [, $res] = stylist_portal_sync_files($toUpload);
+    if (!empty($res['ok'])) {
+        stylist_admin_atomic_json($statePath, ['checked_at' => time(), 'synced_at_utc' => gmdate('c'), 'hashes' => $nextHashes]);
+        return ['synced' => true, 'count' => count($toUpload)];
+    }
+    return ['synced' => false, 'reason' => 'upload_failed'];
 }
 
 /** Auto-resign & publish stylistcrm.ir/endpoints.json whenever system_cluster_config hosts or active_primary change. */
@@ -689,7 +811,13 @@ function stylist_admin_sync_portal_endpoints(): array {
 function stylist_admin_tick(): array {
     $q = stylist_admin_process_queue();
     $ep = stylist_admin_sync_portal_endpoints();
+    $ps = stylist_admin_sync_portal_shell();
     $snap = stylist_admin_publish_snapshot($q['processed'] > 0);
-    return ['processed' => $q['processed'], 'published' => $snap['published_to_control'], 'endpoints_synced' => $ep['synced']];
+    return [
+        'processed'        => $q['processed'],
+        'published'        => $snap['published_to_control'],
+        'endpoints_synced' => $ep['synced'],
+        'portal_synced'    => $ps['synced'],
+    ];
 }
 
