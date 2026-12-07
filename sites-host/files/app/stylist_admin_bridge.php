@@ -595,13 +595,26 @@ function stylist_s3_put_public_json(string $endpointHost, string $bucket, string
     return stylist_s3_put_public($endpointHost, $bucket, $objectKey, $body, 'application/json; charset=utf-8', 'public, max-age=60', $accessKey, $secretKey, $region);
 }
 
-/** Load ArvanCloud S3 credentials from secrets or holding vault (never logs or returns secret values). */
-function stylist_arvan_s3_creds(): array {
+/** Load ArvanCloud S3 config (access_key, secret_key, endpoint host, fallback host, region, bucket) from secrets/vault. */
+function stylist_arvan_s3_config(): array {
     $secrets = function_exists('dh_secrets') ? dh_secrets() : [];
     $ak = trim((string) ($secrets['ARVAN_S3_ACCESS_KEY'] ?? ''));
     $sk = trim((string) ($secrets['ARVAN_S3_SECRET_KEY'] ?? ''));
+    $ep = 's3.ir-thr-at1.arvanstorage.ir';
+    $fb = 's3.ir-central1.arvanstorage.ir';
+    $rg = 'ir-thr-at1';
+    $bk = 'stylistcrm-portal';
+
+    $normalizeHost = static function ($v, string $def): string {
+        $s = trim((string) $v);
+        if ($s === '') return $def;
+        $s = preg_replace('#^https?://#i', '', $s);
+        $s = rtrim($s, '/');
+        return $s !== '' ? $s : $def;
+    };
+
     if ($ak !== '' && $sk !== '') {
-        return [$ak, $sk];
+        return [$ak, $sk, $ep, $fb, $rg, $bk];
     }
 
     $vaultDirs = [];
@@ -628,7 +641,11 @@ function stylist_arvan_s3_creds(): array {
             if (!is_array($cfg)) continue;
             $ak = $ak ?: trim((string) ($cfg['access_key'] ?? $cfg['ARVAN_S3_ACCESS_KEY'] ?? $cfg['access'] ?? $cfg['key'] ?? ''));
             $sk = $sk ?: trim((string) ($cfg['secret_key'] ?? $cfg['ARVAN_S3_SECRET_KEY'] ?? $cfg['secret'] ?? ''));
-            if ($ak !== '' && $sk !== '') return [$ak, $sk];
+            $ep = $normalizeHost($cfg['endpoint'] ?? '', $ep);
+            $fb = $normalizeHost($cfg['fallback_endpoint'] ?? '', $fb);
+            $rg = trim((string) ($cfg['region'] ?? $rg)) ?: $rg;
+            $bk = trim((string) ($cfg['bucket'] ?? $bk)) ?: $bk;
+            if ($ak !== '' && $sk !== '') return [$ak, $sk, $ep, $fb, $rg, $bk];
         }
         foreach (['arvan-s3.json', 'arvan-s3-stylistcrm.json'] as $jsonName) {
             $p = $vdir . '/' . $jsonName;
@@ -636,15 +653,82 @@ function stylist_arvan_s3_creds(): array {
             $cfg = stylist_admin_read_json($p, []);
             $ak = $ak ?: trim((string) ($cfg['access_key'] ?? $cfg['ARVAN_S3_ACCESS_KEY'] ?? $cfg['access'] ?? $cfg['key'] ?? ''));
             $sk = $sk ?: trim((string) ($cfg['secret_key'] ?? $cfg['ARVAN_S3_SECRET_KEY'] ?? $cfg['secret'] ?? ''));
-            if ($ak !== '' && $sk !== '') return [$ak, $sk];
+            $ep = $normalizeHost($cfg['endpoint'] ?? '', $ep);
+            $fb = $normalizeHost($cfg['fallback_endpoint'] ?? '', $fb);
+            $rg = trim((string) ($cfg['region'] ?? $rg)) ?: $rg;
+            $bk = trim((string) ($cfg['bucket'] ?? $bk)) ?: $bk;
+            if ($ak !== '' && $sk !== '') return [$ak, $sk, $ep, $fb, $rg, $bk];
         }
     }
+    return [$ak, $sk, $ep, $fb, $rg, $bk];
+}
+
+/** Load ArvanCloud S3 credentials from secrets or holding vault (never logs or returns secret values). */
+function stylist_arvan_s3_creds(): array {
+    [$ak, $sk] = stylist_arvan_s3_config();
     return [$ak, $sk];
+}
+
+/** Seed allowlisted vault files atomically (chmod 0600) into holding-vault on a fresh host; never logs/returns secrets. */
+function stylist_vault_seed_files(array $files): array {
+    $allowed = [
+        'arvan-s3-stylistcrm.php'       => 1,
+        'stylistcrm-endpoints-priv.pem' => 1,
+        'cafebazaar-pishkhan.secret'    => 1,
+    ];
+    if (!$files) {
+        return [400, ['ok' => false, 'error' => 'files list required']];
+    }
+    $vdir = null;
+    if (function_exists('da_vault_dir') && da_vault_dir()) {
+        $vdir = da_vault_dir();
+    } elseif (function_exists('hv_vault_dir') && hv_vault_dir()) {
+        $vdir = hv_vault_dir();
+    } elseif (defined('DH_ROOT')) {
+        $cand = dirname(DH_ROOT) . '/holding-vault';
+        if (!is_dir($cand)) @mkdir($cand, 0700, true);
+        if (is_dir($cand)) $vdir = $cand;
+    }
+    if (!$vdir || !is_dir($vdir) || !is_writable($vdir)) {
+        return [500, ['ok' => false, 'error' => 'vault_dir_not_writable']];
+    }
+
+    $written = [];
+    $allOk = true;
+    foreach ($files as $item) {
+        if (!is_array($item)) continue;
+        $name = basename(trim((string) ($item['name'] ?? '')));
+        if (!isset($allowed[$name])) {
+            $written[] = ['name' => $name, 'ok' => false, 'error' => 'name_not_allowlisted'];
+            $allOk = false;
+            continue;
+        }
+        $raw = base64_decode((string) ($item['content_b64'] ?? ''), true);
+        if ($raw === false || $raw === '' || strlen($raw) > 65536) {
+            $written[] = ['name' => $name, 'ok' => false, 'error' => 'invalid_payload'];
+            $allOk = false;
+            continue;
+        }
+        $dest = $vdir . '/' . $name;
+        $tmp  = $dest . '.tmp.' . getmypid();
+        $ok = (@file_put_contents($tmp, $raw, LOCK_EX) === strlen($raw));
+        if ($ok) {
+            @chmod($tmp, 0600);
+            $ok = @rename($tmp, $dest);
+            if ($ok) @chmod($dest, 0600);
+        }
+        if (!$ok) {
+            @unlink($tmp);
+            $allOk = false;
+        }
+        $written[] = ['name' => $name, 'ok' => $ok, 'bytes' => strlen($raw), 'mode' => '0600'];
+    }
+    return [200, ['ok' => $allOk, 'written' => $written]];
 }
 
 /** Upload approved static files to ArvanCloud S3 bucket `stylistcrm-portal` (`stylistcrm.ir`). */
 function stylist_portal_sync_files(array $files): array {
-    [$ak, $sk] = stylist_arvan_s3_creds();
+    [$ak, $sk, $ep, $fb, $rg, $bk] = stylist_arvan_s3_config();
     if ($ak === '' || $sk === '') {
         return [503, ['ok' => false, 'error' => 'arvan_s3_credentials_missing']];
     }
@@ -689,11 +773,14 @@ function stylist_portal_sync_files(array $files): array {
             continue;
         }
         [$ct, $cc] = $mimeMap[$ext];
-        $ok = stylist_s3_put_public('s3.ir-central1.arvanstorage.ir', 'stylistcrm-portal', $key, $raw, $ct, $cc, $ak, $sk);
+        $ok = stylist_s3_put_public($ep, $bk, $key, $raw, $ct, $cc, $ak, $sk, $rg);
+        if (!$ok && $fb !== '' && $fb !== $ep) {
+            $ok = stylist_s3_put_public($fb, $bk, $key, $raw, $ct, $cc, $ak, $sk, $rg);
+        }
         if (!$ok) $allOk = false;
         $results[] = ['path' => $key, 'ok' => $ok, 'bytes' => strlen($raw), 'sha256' => hash('sha256', $raw)];
     }
-    return [200, ['ok' => $allOk, 'bucket' => 'stylistcrm-portal', 'results' => $results]];
+    return [200, ['ok' => $allOk, 'bucket' => $bk, 'endpoint' => $ep, 'region' => $rg, 'results' => $results]];
 }
 
 /** Auto-sync core portal shell files (launch, offline, sw.js) from stylistcrm/main to Arvan S3 when updated. */
@@ -816,17 +903,13 @@ function stylist_admin_sync_portal_endpoints(): array {
     }
 
     // Upload to Arvan S3 bucket stylistcrm-portal if S3 credentials exist in secrets or vault
-    $secrets = function_exists('dh_secrets') ? dh_secrets() : [];
-    $ak = trim((string) ($secrets['ARVAN_S3_ACCESS_KEY'] ?? ''));
-    $sk = trim((string) ($secrets['ARVAN_S3_SECRET_KEY'] ?? ''));
-    if (($ak === '' || $sk === '') && function_exists('da_vault_dir') && da_vault_dir()) {
-        $vS3 = stylist_admin_read_json(da_vault_dir() . '/arvan-s3.json', []);
-        $ak = $ak ?: trim((string) ($vS3['access_key'] ?? ''));
-        $sk = $sk ?: trim((string) ($vS3['secret_key'] ?? ''));
-    }
+    [$ak, $sk, $ep, $fb, $rg, $bk] = stylist_arvan_s3_config();
     $s3Ok = false;
     if ($ak !== '' && $sk !== '') {
-        $s3Ok = stylist_s3_put_public_json('s3.ir-central1.arvanstorage.ir', 'stylistcrm-portal', 'endpoints.json', $signedBody, $ak, $sk);
+        $s3Ok = stylist_s3_put_public_json($ep, $bk, 'endpoints.json', $signedBody, $ak, $sk, $rg);
+        if (!$s3Ok && $fb !== '' && $fb !== $ep) {
+            $s3Ok = stylist_s3_put_public_json($fb, $bk, 'endpoints.json', $signedBody, $ak, $sk, $rg);
+        }
     }
 
     if ($s3Ok || $localMirrored) {
