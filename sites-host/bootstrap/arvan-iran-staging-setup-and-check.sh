@@ -275,7 +275,7 @@ run_checks() {
       local marker="${PROBE_DIR}/.aud31_cron_tick_$$"
       local old_tab
       old_tab="$(crontab -l 2>/dev/null || true)"
-      (printf '%s\n' "$old_tab"; printf '* * * * * /bin/date +%%s > %s # aud31-probe\n' "$marker") | crontab -
+      (printf '%s\n' "$old_tab"; printf '* * * * * /bin/date +\\%%s > %s # aud31-probe\n' "$marker") | crontab -
       sleep 65
       printf '%s\n' "$old_tab" | grep -v 'aud31-probe' | crontab - || true
       if [[ -s "$marker" ]]; then
