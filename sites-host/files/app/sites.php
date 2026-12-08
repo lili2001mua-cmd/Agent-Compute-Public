@@ -30,6 +30,9 @@ return [
             'help' => 'https://help.redlilium.ir/public/deploy/sync.php',
             'pwa-de' => 'https://pwa-de.hohedoc.ir/deploy/sync.php',
             'hub-de' => 'https://hub-de.hohedoc.ir/deploy/sync.php',
+            'pwa-ir2' => 'https://ap1.stylistcrm.ir/deploy/sync.php',
+            'hub-ir2' => 'https://ad1.stylistcrm.ir/deploy/sync.php',
+            'help-ir2' => 'https://hp1.stylistcrm.ir/deploy/sync.php',
         ],
     ],
     // The team's site directory. Bridge URL wired for sites.hohedoc.ir (zero GitHub secrets);
