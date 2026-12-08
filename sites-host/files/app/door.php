@@ -115,7 +115,7 @@ function door_path_ok(string $env, string $rp): bool {
     if ($env === 'final' && preg_match('#^host/([A-Za-z0-9_./\-]+)$#', $rp, $m)) {
         $rel = $m[1];
     } elseif (preg_match('#^([a-z]+)/public_html/([A-Za-z0-9_./\-]+)$#', $rp, $m)) {
-        $baseEnv = preg_replace('/-de$/', '', $env);
+        $baseEnv = preg_replace('/-(de|ir2)$/', '', $env);
         if ($m[1] !== $baseEnv && !($env === 'main' && $m[1] === 'liliumesorkh')) return false;
         $rel = $m[2];
     } else {
