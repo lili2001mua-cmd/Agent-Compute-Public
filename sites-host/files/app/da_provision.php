@@ -13,6 +13,7 @@ const DA_VALID_OPS = [
     'bootstrap_stylist_env' => 1,
     'sync_repo_to_de'       => 1,
     'clone_db_to_de'        => 1,
+    'retire_stylist_de'     => 1,
 ];
 
 function da_vault_dir(): ?string {
@@ -564,6 +565,68 @@ function da_execute_job(array $job, array $cfg): array {
             @unlink($gzPath);
             @unlink($metaPath);
         }
+    }
+
+    if ($op === 'retire_stylist_de') {
+        // Hard-locked allowlist: ONLY Stylist Germany standby artifacts (pwa-de, hub-de, *_stylist_de).
+        // Never touches sites/ops/apps/control/studio or any other subdomain/database.
+        $allowedSubs = ['pwa-de', 'hub-de'];
+        $domBase = da_domains_dir();
+        $subRes = [];
+        $removedDirs = [];
+
+        $rmdirRec = function (string $dir) use (&$rmdirRec): bool {
+            if (!is_dir($dir)) return false;
+            $it = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::CHILD_FIRST
+            );
+            foreach ($it as $item) {
+                $p = $item->getPathname();
+                if ($item->isDir() && !$item->isLink()) @rmdir($p);
+                else @unlink($p);
+            }
+            return @rmdir($dir);
+        };
+
+        foreach ($allowedSubs as $sub) {
+            $r = da_api_call($cfg, 'CMD_API_SUBDOMAINS', [
+                'action'   => 'delete',
+                'domain'   => $domain,
+                'select0'  => $sub,
+                'contents' => 'yes',
+            ]);
+            $subRes[$sub] = ['ok' => $r['ok'], 'http' => $r['http'] ?? 0];
+            foreach ([
+                $domBase . '/' . $sub . '.' . $domain,
+                $domBase . '/' . $domain . '/public_html/' . $sub,
+            ] as $candDir) {
+                if (is_dir($candDir) && $rmdirRec($candDir)) {
+                    $removedDirs[] = basename(dirname($candDir)) . '/' . basename($candDir);
+                }
+            }
+        }
+
+        $dbName = $user . '_stylist_de';
+        $rDb = da_api_call($cfg, 'CMD_API_DATABASES', [
+            'action'  => 'delete',
+            'select0' => $dbName,
+        ]);
+
+        $vaultRemoved = false;
+        $vd = da_vault_dir();
+        if ($vd !== null && is_file($vd . '/db-stylist_de.php')) {
+            $vaultRemoved = @unlink($vd . '/db-stylist_de.php');
+        }
+
+        return [
+            'ok'            => true,
+            'op'            => $op,
+            'subdomains'    => $subRes,
+            'removed_dirs'  => $removedDirs,
+            'db_deleted'    => ['name' => $dbName, 'ok' => $rDb['ok'], 'http' => $rDb['http'] ?? 0],
+            'vault_removed' => $vaultRemoved,
+        ];
     }
 
     return ['ok' => false, 'op' => $op, 'error' => 'unknown_op'];

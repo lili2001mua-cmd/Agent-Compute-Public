@@ -169,8 +169,51 @@ $pdo = new PDO(
 $pdo->exec('SET @change_log_suppress = 1');
 $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
 
+// Role-aware direction check from system_cluster_config (never overwrite promoted Server 2!)
+$clusterRow = null;
+try {
+    $clusterRow = $pdo->query("SELECT active_primary, primary_pwa_url FROM system_cluster_config WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: null;
+} catch (Throwable $_) {}
+$activePrimary = ($clusterRow && ($clusterRow['active_primary'] ?? 'primary') === 'standby') ? 'standby' : 'primary';
+if ($clusterRow && !empty($clusterRow['primary_pwa_url'])) {
+    $primaryUrl = rtrim((string)$clusterRow['primary_pwa_url'], '/') . '/deploy/sync.php';
+}
+
 $localMax = (int)$pdo->query('SELECT COALESCE(MAX(seq),0) FROM change_log')->fetchColumn();
 $applied = 0;
+
+if ($activePrimary === 'standby') {
+    // Promoted mode: ArvanCloud Iran is active writer -> push local change_log deltas back to NetAfraz!
+    $remRows = primary_query($primaryUrl, $secret, 'SELECT COALESCE(MAX(seq),0) AS m FROM change_log');
+    $remCursor = (int)($remRows[0]['m'] ?? 0);
+    for ($page = 0; $page < 5; $page++) {
+        $rows = $pdo->query("SELECT seq, tx_id, table_name, pk_val, op, company_id, before_json, after_json, created_at FROM change_log WHERE seq > {$remCursor} ORDER BY seq ASC LIMIT 200")->fetchAll();
+        if (!$rows) break;
+        $batchSha = hash('sha256', json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $body = json_encode([
+            'action' => 'migrate', 'ref' => 'main', 'file' => 'migrations/cluster_ops_14050912.php',
+            'cluster_op' => 'apply_changelog_batch', 'rows' => $rows, 'batch_sha256' => $batchSha,
+            'ts' => time(), 'nonce' => bin2hex(random_bytes(8)), 'files' => [],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $sig = hash_hmac('sha256', $body, $secret);
+        $ch = curl_init($primaryUrl);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Signature: sha256=' . $sig],
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60,
+        ]);
+        $resp = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        $j = is_string($resp) ? json_decode($resp, true) : null;
+        if ($code !== 200 || empty($j['ok'])) break;
+        $applied += count($rows);
+        $remCursor = max($remCursor, (int)($rows[count($rows) - 1]['seq'] ?? 0));
+        if (count($rows) < 200) break;
+    }
+    $state = ['ok' => true, 'at' => gmdate('c'), 'direction' => 'standby_to_primary', 'local_max_seq' => $localMax, 'remote_max_seq' => $remCursor, 'applied' => $applied];
+    file_put_contents('/var/log/stylist-ir2-sync-state.json', json_encode($state, JSON_UNESCAPED_UNICODE) . "\n");
+    echo json_encode($state, JSON_UNESCAPED_UNICODE) . "\n";
+    exit(0);
+}
 
 for ($page = 0; $page < 5; $page++) {
     $rows = primary_query($primaryUrl, $secret, "SELECT seq, tx_id, table_name, pk_val, op, company_id, before_json, after_json, created_at FROM change_log WHERE seq > {$localMax} ORDER BY seq ASC LIMIT 200");
@@ -213,7 +256,7 @@ for ($page = 0; $page < 5; $page++) {
     if (count($rows) < 200) break;
 }
 
-$state = ['ok' => true, 'at' => gmdate('c'), 'local_max_seq' => $localMax, 'applied' => $applied];
+$state = ['ok' => true, 'at' => gmdate('c'), 'direction' => 'primary_to_standby', 'local_max_seq' => $localMax, 'applied' => $applied];
 file_put_contents('/var/log/stylist-ir2-sync-state.json', json_encode($state, JSON_UNESCAPED_UNICODE) . "\n");
 echo json_encode($state, JSON_UNESCAPED_UNICODE) . "\n";
 PHP
