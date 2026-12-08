@@ -300,10 +300,12 @@ function infra_tick(bool $force = false): array {
         $yaml = function_exists('gh_file') ? (gh_file('Sys.registry/workflow-state.yaml') ?? '') : '';
         $declared = infra_parse_workflow_state_yaml($yaml);
 
-        // Read sibling routine.hohedoc.ir/app/jobs.json + var/runs.json (CLI outside web open_basedir)
+        // Read sibling routine host app/jobs.json + var/runs.json (supports both hohe1.ir and hohedoc.ir layouts)
         $ctlRoot = realpath(CTL_ROOT) ?: CTL_ROOT;
         $domainsRoot = dirname($ctlRoot);
-        $routineDir = $domainsRoot . '/routine.hohedoc.ir';
+        $routineDir = is_dir($domainsRoot . '/routine.hohe1.ir')
+            ? ($domainsRoot . '/routine.hohe1.ir')
+            : ($domainsRoot . '/routine.hohedoc.ir');
         $jobsDoc = @json_decode((string) @file_get_contents($routineDir . '/app/jobs.json'), true);
         $routineJobs = is_array($jobsDoc['jobs'] ?? null) ? $jobsDoc['jobs'] : [];
         $routineRuns = @json_decode((string) @file_get_contents($routineDir . '/var/runs.json'), true);

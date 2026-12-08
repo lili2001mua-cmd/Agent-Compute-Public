@@ -28,11 +28,34 @@ const TG_HOST_PLAN_SOURCE_HINT = 'instant saver';
 function tg_tehran_tz(): DateTimeZone { return new DateTimeZone('+03:30'); } // nightly_pool.TEHRAN is a fixed +03:30
 
 const TG_HOST_CONFIG_REPO = 'Memory-Workflow/nightly-chain-independence/host-config.json';
+const TG_CHAIN_CHATS_SEED_REPO = 'Memory-Workflow/nightly-chain-independence/chain-chats-seed.json';
 const TG_HOST_CONFIG_POLL_S = 300;
+
+/** Tick (CLI): if var/chain-chats.json is missing or empty, seed it from the private repo so both bridges share the allowlist. */
+function tg_chain_chats_sync(?int $now = null): void {
+    if (PHP_SAPI !== 'cli' || !function_exists('tg_gh') || !function_exists('tg_chain_chats')) return;
+    if (!empty(tg_chain_chats()['chats'])) return;
+    $now ??= time();
+    $metaPath = tg_var('chain-chats-seed-poll.json');
+    $meta = tg_read_json($metaPath) ?? [];
+    if ($now - (int) ($meta['polled'] ?? 0) < TG_HOST_CONFIG_POLL_S) return;
+    try {
+        [$code, $doc] = tg_gh('GET', '/repos/' . TG_REPO . '/contents/' . TG_CHAIN_CHATS_SEED_REPO . '?ref=main');
+        tg_write_json($metaPath, ['polled' => $now, 'code' => $code]);
+        if ($code === 200) {
+            $j = json_decode((string) base64_decode((string) ($doc['content'] ?? '')), true);
+            if (is_array($j) && !empty($j['chats']) && is_array($j['chats'])) {
+                tg_chain_save(['chats' => $j['chats']]);
+                tg_log('chain', 'seeded chain-chats.json from repo (' . count($j['chats']) . ' chats)');
+            }
+        }
+    } catch (Throwable $e) { tg_log('chain', 'chain-chats seed sync error ' . get_class($e)); }
+}
 
 /** Tick (CLI): cache the repo proposal in var/host-config-repo.json. 404 ⇒ {} (defaults); a transient error keeps the
  *  last known copy; a 200 that is not a JSON object ⇒ null (read as off). Never throws. */
 function tg_host_config_sync(?int $now = null): void {
+    tg_chain_chats_sync($now);
     if (PHP_SAPI !== 'cli' || !function_exists('tg_gh')) return;
     $now ??= time();
     $f = tg_var('host-config-repo.json');

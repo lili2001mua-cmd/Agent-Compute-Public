@@ -6,6 +6,12 @@ require_once __DIR__ . '/lib.php';
 
 const R_SITE = 'https://routine.hohedoc.ir';
 
+function r_site(): string {
+    return str_starts_with((string) realpath(R_ROOT), '/var/www/hohedoc/')
+        ? 'https://routine.hohe1.ir'
+        : R_SITE;
+}
+
 // ── country probe (account safety: never fire from an unsupported region) ─────────────────────────────
 function r_probe_country(bool $force = false): string {
     $p = r_read_json('probe.json');
@@ -39,7 +45,7 @@ function r_pack(array $job, string $runId, string $why): void {
         'created' => time(), 'expires' => time() + R_PACK_TTL,
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
     r_notify("📦 روتینِ «{$job['id']}» خودکار اجرا نشد ({$why}).\n"
-           . "بستهٔ دستی (۷۲ ساعت): " . R_SITE . "/p.php?t={$t}\n"
+           . "بستهٔ دستی (۷۲ ساعت): " . r_site() . "/p.php?t={$t}\n"
            . "متنِ صفحه را در یک سشنِ Claude که مخزن به آن وصل است بچسبان.");
     r_log("pack {$runId} why={$why}");
 }
