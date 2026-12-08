@@ -10,6 +10,7 @@ const STYLIST_ADMIN_ALLOWED_ACTIONS = [
     'release_promote'    => 1,
     'release_rollback'   => 1,
     'db_parity_now'      => 1,
+    'code_parity_now'    => 1,
 ];
 
 function stylist_admin_atomic_json(string $path, array $data): bool {
@@ -412,6 +413,7 @@ function stylist_admin_publish_snapshot(bool $forceReleases = false, ?string $co
     $sla24h    = function_exists('dh_var') ? stylist_admin_read_json(dh_var('de-mirror-sla-24h.json'), null) : null;
     $parity    = function_exists('db_parity_state_path') ? stylist_admin_read_json(db_parity_state_path(), null) : null;
     $parity7   = function_exists('db_parity_7day_path') ? stylist_admin_read_json(db_parity_7day_path(), null) : null;
+    $codePar   = function_exists('code_parity_state_path') ? stylist_admin_read_json(code_parity_state_path(), null) : null;
     $releases  = stylist_admin_fetch_releases($forceReleases);
     $installables = stylist_admin_fetch_installables($hosts, $forceReleases);
 
@@ -422,6 +424,7 @@ function stylist_admin_publish_snapshot(bool $forceReleases = false, ?string $co
         'hosts'          => $hosts,
         'replication'    => stylist_admin_normalize_replication($syncState, $sla24h),
         'db_parity'      => stylist_admin_normalize_db_parity($parity, $parity7),
+        'code_parity'    => is_array($codePar) ? $codePar : null,
         'releases'       => $releases,
         'installables'   => $installables,
         'apk_download'   => [
@@ -513,6 +516,25 @@ function stylist_admin_execute_action(array $req, ?callable $bridgeFn = null, ?c
                 'all_match'      => (bool) ($r['all_match'] ?? false),
                 'tables_primary' => (int) ($r['tables_primary'] ?? 0),
                 'tables_standby' => (int) ($r['tables_standby'] ?? 0),
+            ],
+            'error'  => $r['error'] ?? null,
+        ];
+    }
+
+    if ($action === 'code_parity_now') {
+        $r = function_exists('code_parity_audit_run') ? code_parity_audit_run(true) : ['ok' => false, 'error' => 'no_code_parity_runner'];
+        $aud = is_array($r['audit'] ?? null) ? $r['audit'] : [];
+        return [
+            'ok'     => !empty($r['ok']),
+            'id'     => $id,
+            'action' => $action,
+            'at'     => time(),
+            'at_utc' => gmdate('c'),
+            'result' => [
+                'all_match'        => (bool) ($aud['all_match'] ?? false),
+                'total_mismatches' => (int) ($aud['total_mismatches'] ?? 0),
+                'pwa_matched'      => (int) ($aud['pwa_matched'] ?? 0),
+                'hub_matched'      => (int) ($aud['hub_matched'] ?? 0),
             ],
             'error'  => $r['error'] ?? null,
         ];

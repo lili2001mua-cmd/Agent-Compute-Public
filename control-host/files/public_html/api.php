@@ -127,6 +127,7 @@ if ($op === 'stylist-admin-status' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         'state'           => ctl_json_read('stylist-admin-state.json', null),
         'db_parity'       => ctl_json_read('db-parity-state.json', null),
         'db_parity_7day'  => ctl_json_read('db-parity-7day.json', null),
+        'code_parity'     => ctl_json_read('code-parity-state.json', null),
         'backup'          => ['pending' => $pendingBackup, 'last' => ctl_json_read('backup-state.json', null)],
         'last_action'     => ctl_json_read('stylist-admin-last-action.json', null),
         'pending_actions' => $pendingActions,
@@ -295,7 +296,7 @@ if ($op === 'backup-request') {
 
 if ($op === 'stylist-admin-action') {
     // Signed owner operations for Stylist Admin screen in My-Control-Project (queued for sites.hohedoc.ir cron).
-    $allowed = ['release_status', 'release_assign_900', 'release_promote', 'release_rollback', 'db_parity_now'];
+    $allowed = ['release_status', 'release_assign_900', 'release_promote', 'release_rollback', 'db_parity_now', 'code_parity_now'];
     $action = trim((string) ($in['action'] ?? ''));
     $rid    = strtoupper(trim((string) ($in['release_id'] ?? '')));
     $reason = trim((string) ($in['reason'] ?? 'control-app'));
