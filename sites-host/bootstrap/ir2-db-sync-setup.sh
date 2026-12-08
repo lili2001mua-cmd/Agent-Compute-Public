@@ -70,9 +70,10 @@ done
 
 echo "[2/4] Pulling live gzipped dbdump from ${PRIMARY_SYNC_URL} and importing into ${DB_NAME}..."
 DUMP_GZ="/tmp/redliliu_main_clone.$$.sql.gz"
-trap 'rm -f "$DUMP_GZ"' EXIT
+DUMP_PHP="/tmp/ir2_dbdump_pull.$$.php"
+trap 'rm -f "$DUMP_GZ" "$DUMP_PHP"' EXIT
 
-php - "$PRIMARY_SYNC_URL" "${BASE_DIR}/pwa.stylistcrm.ir/public_html/deploy/config.php" "$DUMP_GZ" <<'PHP'
+cat > "$DUMP_PHP" <<'PHP'
 <?php
 define('LILIUM_SYNC', 1);
 [$_, $url, $cfgPath, $outGz] = $argv;
@@ -104,6 +105,7 @@ $sz = filesize($outGz);
 echo "DBDUMP_DOWNLOADED bytes={$sz}\n";
 if ($sz < 100000) { fwrite(STDERR, "DBDUMP_TOO_SMALL\n"); exit(1); }
 PHP
+php "$DUMP_PHP" "$PRIMARY_SYNC_URL" "${BASE_DIR}/pwa.stylistcrm.ir/public_html/deploy/config.php" "$DUMP_GZ"
 
 gunzip -c "$DUMP_GZ" | mariadb "$DB_NAME"
 rm -f "$DUMP_GZ"
