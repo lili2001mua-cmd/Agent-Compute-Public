@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#072A21">
+  <meta name="robots" content="noindex, nofollow">
+  <title>کنسولِ مستقلِ مدیریت و جابه‌جاییِ سرورها | استایلیست</title>
+  <style>
+    :root {
+      --bg: #051F18;
+      --card: rgba(8, 46, 36, 0.92);
+      --card-hi: rgba(11, 68, 53, 0.95);
+      --emerald: #0B5D4E;
+      --gold: #C9A24B;
+      --gold-bright: #E6C878;
+      --cream: #F3EEDF;
+      --muted: #9FB6A8;
+      --ok: #22C55E;
+      --warn: #F59E0B;
+      --danger: #EF4444;
+      --border: rgba(201, 162, 75, 0.34);
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Vazirmatn, Shabnam, Tahoma, system-ui, sans-serif;
+      background: radial-gradient(circle at top right, #0D4B3D 0%, var(--bg) 62%);
+      color: var(--cream);
+      line-height: 1.65;
+      padding: 18px 14px 48px;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      padding: 16px 20px; border-radius: var(--radius);
+      background: var(--card); border: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-badge {
+      width: 44px; height: 44px; border-radius: 12px;
+      background: linear-gradient(135deg, var(--gold-bright), #8C6A22);
+      color: #06221A; font-weight: 900; font-size: 20px;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 4px 14px rgba(201,162,75,.3);
+    }
+    .brand h1 { margin: 0; font-size: 17px; color: var(--gold-bright); }
+    .brand small { display: block; font-size: 12px; color: var(--muted); }
+    .pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      border: 1px solid var(--border); background: rgba(4, 26, 20, .85);
+    }
+    .pill.ok { border-color: rgba(34,197,94,.5); color: #BBF7D0; }
+    .pill.warn { border-color: rgba(245,158,11,.55); color: #FDE68A; }
+    .pill.err { border-color: rgba(239,68,68,.55); color: #FECACA; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .dot.err { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+    .dot.warn { background: var(--warn); }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 10px; font-size: 15px; color: var(--gold-bright); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    @media (min-width: 760px) {
+      .grid-2 { grid-template-columns: repeat(2, 1fr); }
+      .grid-3 { grid-template-columns: repeat(3, 1fr); }
+    }
+    .host-card {
+      padding: 16px; border-radius: 14px; background: rgba(4, 26, 20, .72);
+      border: 1px solid rgba(201, 162, 75, .25);
+    }
+    .host-card.active {
+      border-color: var(--gold-bright);
+      background: linear-gradient(155deg, rgba(11, 93, 78, .55), rgba(4, 26, 20, .92));
+      box-shadow: 0 0 0 1px rgba(230, 200, 120, .35);
+    }
+    .kv { display: flex; justify-content: space-between; font-size: 13px; padding: 5px 0; border-bottom: 1px dashed rgba(243,238,223,.1); }
+    .kv:last-child { border-bottom: 0; }
+    .kv span:first-child { color: var(--muted); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 16px; border-radius: 11px; border: 1px solid transparent;
+      font-family: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+      transition: transform .12s ease, opacity .12s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-gold { background: linear-gradient(135deg, var(--gold-bright), var(--gold)); color: #06221A; }
+    .btn-emerald { background: var(--emerald); border-color: var(--border); color: var(--cream); }
+    .btn-danger { background: rgba(239,68,68,.18); border-color: rgba(239,68,68,.55); color: #FECACA; }
+    .btn-ghost { background: transparent; border-color: var(--border); color: var(--cream); }
+    .input {
+      width: 100%; padding: 11px 13px; border-radius: 10px;
+      border: 1px solid var(--border); background: rgba(4, 26, 20, .85);
+      color: #fff; font-family: inherit; font-size: 14px;
+    }
+    .action-box {
+      padding: 16px; border-radius: 14px; background: rgba(4, 26, 20, .76);
+      border: 1px solid rgba(201, 162, 75, .28);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .action-box.danger { border-color: rgba(239,68,68,.45); }
+    .action-box h3 { margin: 0; font-size: 14px; color: var(--gold-bright); }
+    .action-box p { margin: 0; font-size: 12px; color: var(--muted); }
+    .log-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; direction: ltr; text-align: left;
+      background: #031510; border: 1px solid rgba(201,162,75,.2); border-radius: 10px;
+      padding: 12px; max-height: 240px; overflow: auto; white-space: pre-wrap; color: #C7F9CC;
+    }
+    .hidden { display: none !important; }
+    .login-box { max-width: 420px; margin: 48px auto; }
+    .err-msg { color: #FCA5A5; font-size: 13px; margin-top: 8px; }
+    .ok-msg { color: #86EFAC; font-size: 13px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">S</div>
+        <div>
+          <h1>کنسولِ مستقلِ مدیریت و جابه‌جاییِ سرورهای استایلیست</h1>
+          <small>switch.stylistcrm.ir — مستقل از نت‌افراز و ابرآروان</small>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span id="topActivePill" class="pill warn"><span class="dot warn"></span><span>در انتظار ورود</span></span>
+        <button id="btnLogout" class="btn btn-ghost hidden" type="button">خروج</button>
+      </div>
+    </header>
+
+    <!-- صفحهٔ ورود -->
+    <section id="loginView" class="card login-box">
+      <h2>ورودِ امنِ مالکِ سامانه</h2>
+      <p style="font-size:13px;color:var(--muted);margin-top:0;">
+        این صفحه به‌طورِ کامل مستقل از سرورهای اصلی و پشتیبان اجرا می‌شود و با رمزِ اختصاصی و قفلِ ضدِحدس محافظت شده است.
+      </p>
+      <form id="loginForm" style="display:flex;flex-direction:column;gap:12px;">
+        <input id="pwInput" class="input" type="password" placeholder="رمزِ عبورِ اختصاصیِ کنسول" autocomplete="current-password" required>
+        <button id="btnLogin" class="btn btn-gold" type="submit">ورود به کنسولِ سرورها</button>
+      </form>
+      <div id="loginErr" class="err-msg hidden"></div>
+    </section>
+
+    <!-- داشبوردِ اصلی -->
+    <div id="dashView" class="hidden">
+      <section class="card">
+        <h2>
+          <span>وضعیتِ زندهٔ دو سرور و تطابقِ دیتابیس</span>
+          <span style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btnRefresh" class="btn btn-ghost" type="button">به‌روزرسانیِ وضعیت</button>
+            <button id="btnSyncNow" class="btn btn-emerald" type="button">همگام‌سازیِ فوریِ الان</button>
+          </span>
+        </h2>
+
+        <div class="grid-2" id="hostsGrid">
+          <div class="host-card" id="cardPrimary">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong id="lblPrimary">نت‌افراز (سرور اول)</strong>
+              <span id="badgePrimary" class="pill">—</span>
+            </div>
+            <div class="kv"><span>نشانی</span><span id="urlPrimary" style="direction:ltr;">—</span></div>
+            <div class="kv"><span>نقشِ فعلی</span><span id="rolePrimary">—</span></div>
+            <div class="kv"><span>زمانِ پاسخ</span><span id="latPrimary">—</span></div>
+            <div class="kv"><span>پلِ استقرار</span><span id="brPrimary">—</span></div>
+          </div>
+
+          <div class="host-card" id="cardStandby">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong id="lblStandby">ابرآروان (سرور دوم)</strong>
+              <span id="badgeStandby" class="pill">—</span>
+            </div>
+            <div class="kv"><span>نشانی</span><span id="urlStandby" style="direction:ltr;">—</span></div>
+            <div class="kv"><span>نقشِ فعلی</span><span id="roleStandby">—</span></div>
+            <div class="kv"><span>زمانِ پاسخ</span><span id="latStandby">—</span></div>
+            <div class="kv"><span>پلِ استقرار</span><span id="brStandby">—</span></div>
+          </div>
+        </div>
+
+        <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;" id="metaStrip">
+          <span class="pill" id="metaEpoch">دوره (Epoch): —</span>
+          <span class="pill" id="metaParity">تطابقِ دیتابیس: —</span>
+          <span class="pill" id="metaLag">تأخیر / شکاف: —</span>
+          <span class="pill" id="metaEndpoints">اولویتِ endpoints.json: —</span>
+        </div>
+      </section>
+
+      <!-- ۳ عملیاتِ اصلی -->
+      <section class="card">
+        <h2>عملیاتِ دستیِ تغییرِ سرورِ پیش‌فرض، جابه‌جایی و برگشت</h2>
+        <div class="grid-3">
+          <!-- ۱) تغییر برنامه‌ریزی‌شده -->
+          <div class="action-box">
+            <h3>۱) تغییرِ برنامه‌ریزی‌شدهٔ سرورِ پیش‌فرض</h3>
+            <p>وقتی هر دو سرور آنلاین‌اند: نوشتن چند ثانیه قفل می‌شود، آخرین تغییرات ۱۰۰٪ تخلیه می‌شود، جای سرورِ اصلی و رزرو عوض می‌شود و اپ‌ها خودکار به سرورِ جدید می‌روند.</p>
+            <select id="plannedTarget" class="input">
+              <option value="standby">تبدیلِ ابرآروان (سرور دوم) به سرورِ اصلی</option>
+              <option value="primary">تبدیلِ نت‌افراز (سرور اول) به سرورِ اصلی</option>
+            </select>
+            <input id="confirmPlanned" class="input" type="text" placeholder='برای تأیید بنویسید: تغییر'>
+            <button id="btnPlanned" class="btn btn-gold" type="button">اجرای تغییرِ برنامه‌ریزی‌شده</button>
+          </div>
+
+          <!-- ۲) جابه‌جایی اضطراری -->
+          <div class="action-box danger">
+            <h3>۲) جابه‌جاییِ اضطراری به ابرآروان</h3>
+            <p>فقط وقتی نت‌افراز به‌طورِ کامل قطع شده: ابرآروان فوراً با جهشِ ۱۰۰هزارتاییِ شمارنده‌ها سرورِ اصلی می‌شود و نشانیِ اپ‌ها به ابرآروان سوییچ می‌کند.</p>
+            <input id="confirmEmergency" class="input" type="text" placeholder='برای تأیید بنویسید: اضطراری'>
+            <button id="btnEmergency" class="btn btn-danger" type="button">ارتقای اضطراریِ ابرآروان</button>
+          </div>
+
+          <!-- ۳) برگشت ایمن به نت‌افراز -->
+          <div class="action-box">
+            <h3>۳) برگشتِ ایمن از ابرآروان به نت‌افراز</h3>
+            <p>وقتی سیستم روی ابرآروان بوده و نت‌افراز پایدار شده: ابرآروان چند ثانیه قفل می‌شود، همهٔ داده‌های دورانِ قطعی با تأییدِ SHA-256 به نت‌افراز برمی‌گردد و نت‌افراز دوباره اصلی می‌شود.</p>
+            <input id="confirmSwitchback" class="input" type="text" placeholder='برای تأیید بنویسید: برگشت'>
+            <button id="btnSwitchback" class="btn btn-emerald" type="button">برگشتِ ایمن به نت‌افراز</button>
+          </div>
+        </div>
+        <div id="actionFeedback" class="ok-msg hidden"></div>
+      </section>
+
+      <!-- گزارشِ زندهٔ اجرا و تاریخچه -->
+      <section class="card">
+        <h2>گزارشِ لحظه‌ایِ اجرا و تاریخچهٔ عملیات</h2>
+        <div id="execLog" class="log-box">آمادهٔ دریافتِ فرمان...</div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+      var API_URL = (location.hostname === 'sites.hohedoc.ir')
+        ? '/switch-api.php'
+        : 'https://sites.hohedoc.ir/switch-api.php';
+
+      var token = sessionStorage.getItem('stylist_switch_tok') || '';
+      var $ = function (id) { return document.getElementById(id); };
+
+      function log(obj) {
+        var box = $('execLog');
+        var text = (typeof obj === 'string') ? obj : JSON.stringify(obj, null, 2);
+        box.textContent = '[' + new Date().toLocaleTimeString('fa-IR') + ']\n' + text + '\n\n' + box.textContent;
+      }
+
+      async function api(payload) {
+        var headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        var r = await fetch(API_URL, {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify(payload),
+          cache: 'no-store'
+        });
+        var j = {};
+        try { j = await r.json(); } catch (_e) {}
+        return { status: r.status, data: j };
+      }
+
+      function showDash(yes) {
+        $('loginView').classList.toggle('hidden', yes);
+        $('dashView').classList.toggle('hidden', !yes);
+        $('btnLogout').classList.toggle('hidden', !yes);
+      }
+
+      function setBusy(busy) {
+        ['btnRefresh', 'btnSyncNow', 'btnPlanned', 'btnEmergency', 'btnSwitchback'].forEach(function (id) {
+          var el = $(id);
+          if (el) el.disabled = busy;
+        });
+      }
+
+      function renderStatus(d) {
+        var act = d.active_primary === 'standby' ? 'standby' : 'primary';
+        var h1 = (d.hosts && d.hosts.primary) || {};
+        var h2 = (d.hosts && d.hosts.standby) || {};
+
+        $('topActivePill').className = 'pill ok';
+        $('topActivePill').innerHTML = '<span class="dot ok"></span><span>اصلیِ فعال: ' + (act === 'standby' ? 'ابرآروان (سرور دوم)' : 'نت‌افراز (سرور اول)') + '</span>';
+
+        $('lblPrimary').textContent = h1.label || 'نت‌افراز (سرور اول)';
+        $('urlPrimary').textContent = h1.url || '—';
+        $('rolePrimary').textContent = act === 'primary' ? 'سرورِ اصلیِ فعال (نوشتن + پیامک)' : 'سرورِ رزرو (همگام‌سازیِ دقیقه‌ای)';
+        $('latPrimary').textContent = (h1.latency_ms != null ? h1.latency_ms + ' ms' : '—');
+        $('brPrimary').textContent = h1.bridge_ok ? 'متصل و سالم' : ('قطع: ' + (h1.bridge_err || h1.http_code));
+        $('badgePrimary').className = 'pill ' + (h1.online ? 'ok' : 'err');
+        $('badgePrimary').innerHTML = '<span class="dot ' + (h1.online ? 'ok' : 'err') + '"></span><span>' + (h1.online ? 'آنلاین' : 'آفلاین') + '</span>';
+        $('cardPrimary').classList.toggle('active', act === 'primary');
+
+        $('lblStandby').textContent = h2.label || 'ابرآروان (سرور دوم)';
+        $('urlStandby').textContent = h2.url || '—';
+        $('roleStandby').textContent = act === 'standby' ? 'سرورِ اصلیِ فعال (نوشتن + پیامک)' : 'سرورِ رزرو (همگام‌سازیِ دقیقه‌ای)';
+        $('latStandby').textContent = (h2.latency_ms != null ? h2.latency_ms + ' ms' : '—');
+        $('brStandby').textContent = h2.bridge_ok ? 'متصل و سالم' : ('قطع: ' + (h2.bridge_err || h2.http_code));
+        $('badgeStandby').className = 'pill ' + (h2.online ? 'ok' : 'err');
+        $('badgeStandby').innerHTML = '<span class="dot ' + (h2.online ? 'ok' : 'err') + '"></span><span>' + (h2.online ? 'آنلاین' : 'آفلاین') + '</span>';
+        $('cardStandby').classList.toggle('active', act === 'standby');
+
+        $('plannedTarget').value = (act === 'primary') ? 'standby' : 'primary';
+
+        $('metaEpoch').textContent = 'دوره (Epoch): ' + (d.switch_epoch || 1);
+        var pLast = (d.parity && d.parity.latest) || {};
+        var mLast = (d.mirror && d.mirror.last) || {};
+        var pOk = !!pLast.all_match;
+        $('metaParity').className = 'pill ' + (pOk ? 'ok' : 'warn');
+        $('metaParity').textContent = 'تطابقِ دیتابیس: ' + (pOk ? '۱۰۰٪ برابر' : 'نیاز به بررسی') + (pLast.tables_checked ? ' (' + pLast.tables_checked + ' جدول)' : '');
+        $('metaLag').textContent = 'تأخیر: ' + (mLast.lag_s != null ? mLast.lag_s + 's' : '—') + ' · شکاف: ' + (mLast.seq_gap != null ? mLast.seq_gap : '—');
+        var epFirst = (d.endpoints_json && d.endpoints_json.hosts && d.endpoints_json.hosts[0]) ? d.endpoints_json.hosts[0].url : '—';
+        $('metaEndpoints').textContent = 'اولویت ۱ در endpoints.json: ' + epFirst;
+      }
+
+      async function loadStatus() {
+        setBusy(true);
+        try {
+          var res = await api({ action: 'status' });
+          if (res.status === 401) {
+            token = '';
+            sessionStorage.removeItem('stylist_switch_tok');
+            showDash(false);
+            return;
+          }
+          if (res.data && res.data.ok) {
+            renderStatus(res.data);
+            log({ status_refreshed: true, active_primary: res.data.active_primary, epoch: res.data.switch_epoch, recent_audit: res.data.audit_log });
+          } else {
+            log(res.data);
+          }
+        } catch (err) {
+          log('خطا در اتصال به API: ' + err.message);
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      $('loginForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        $('loginErr').classList.add('hidden');
+        $('btnLogin').disabled = true;
+        try {
+          var res = await api({ action: 'login', password: $('pwInput').value });
+          if (res.data && res.data.ok && res.data.token) {
+            token = res.data.token;
+            sessionStorage.setItem('stylist_switch_tok', token);
+            $('pwInput').value = '';
+            showDash(true);
+            await loadStatus();
+          } else {
+            var msg = res.status === 429
+              ? ('بیش از حد تلاش ناموفق! لطفاً ' + (res.data.retry_after || 60) + ' ثانیه صبر کنید.')
+              : (res.data.error === 'console_not_initialized' ? 'رمزِ کنسول هنوز روی سرور تنظیم نشده است.' : 'رمزِ عبور اشتباه است.');
+            $('loginErr').textContent = msg;
+            $('loginErr').classList.remove('hidden');
+          }
+        } catch (err) {
+          $('loginErr').textContent = 'خطای ارتباط با سرورِ کنترل: ' + err.message;
+          $('loginErr').classList.remove('hidden');
+        } finally {
+          $('btnLogin').disabled = false;
+        }
+      });
+
+      $('btnLogout').addEventListener('click', function () {
+        token = '';
+        sessionStorage.removeItem('stylist_switch_tok');
+        showDash(false);
+        $('topActivePill').className = 'pill warn';
+        $('topActivePill').innerHTML = '<span class="dot warn"></span><span>خارج شدید</span>';
+      });
+
+      $('btnRefresh').addEventListener('click', loadStatus);
+
+      $('btnSyncNow').addEventListener('click', async function () {
+        setBusy(true);
+        log('در حالِ اجرای همگام‌سازیِ فوری و سنجشِ تطابقِ دیتابیس...');
+        try {
+          var res = await api({ action: 'sync_now' });
+          log(res.data);
+          if (res.data && res.data.status && res.data.status.ok) renderStatus(res.data.status);
+        } finally { setBusy(false); }
+      });
+
+      async function runSwitch(action, extra, confirmInputId) {
+        var fb = $('actionFeedback');
+        fb.classList.add('hidden');
+        setBusy(true);
+        log('شروعِ عملیات: ' + action + ' ...');
+        try {
+          var res = await api(Object.assign({ action: action }, extra));
+          log(res.data);
+          fb.className = (res.data && res.data.ok) ? 'ok-msg' : 'err-msg';
+          fb.textContent = (res.data && res.data.ok)
+            ? ('عملیات با موفقیت انجام شد! سرورِ اصلیِ جدید: ' + (res.data.active_primary === 'standby' ? 'ابرآروان' : 'نت‌افراز') + ' (Epoch ' + res.data.switch_epoch + ')')
+            : ('عملیات انجام نشد: ' + (res.data && res.data.error ? res.data.error : 'خطای ناشناخته'));
+          fb.classList.remove('hidden');
+          if (res.data && res.data.ok) {
+            $(confirmInputId).value = '';
+            await loadStatus();
+          }
+        } finally { setBusy(false); }
+      }
+
+      $('btnPlanned').addEventListener('click', function () {
+        runSwitch('switch_planned', { target: $('plannedTarget').value, confirm: $('confirmPlanned').value.trim() }, 'confirmPlanned');
+      });
+      $('btnEmergency').addEventListener('click', function () {
+        runSwitch('failover_emergency', { confirm: $('confirmEmergency').value.trim() }, 'confirmEmergency');
+      });
+      $('btnSwitchback').addEventListener('click', function () {
+        runSwitch('switchback_to_primary', { confirm: $('confirmSwitchback').value.trim() }, 'confirmSwitchback');
+      });
+
+      if (token) {
+        showDash(true);
+        loadStatus();
+      }
+    })();
+  </script>
+</body>
+</html>

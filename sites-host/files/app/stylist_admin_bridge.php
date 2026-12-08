@@ -939,8 +939,8 @@ function stylist_admin_sync_portal_shell(): array {
 }
 
 /** Auto-resign & publish stylistcrm.ir/endpoints.json whenever system_cluster_config hosts or active_primary change. */
-function stylist_admin_sync_portal_endpoints(): array {
-    if (PHP_SAPI !== 'cli' || !function_exists('de_mirror_fetch_cluster_row') || !function_exists('dh_var')) {
+function stylist_admin_sync_portal_endpoints(bool $allowWeb = false): array {
+    if ((!$allowWeb && PHP_SAPI !== 'cli') || !function_exists('de_mirror_fetch_cluster_row') || !function_exists('dh_var')) {
         return ['synced' => false, 'reason' => 'not_cli'];
     }
     $site = stylist_admin_site();
