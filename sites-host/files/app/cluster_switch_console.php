@@ -235,12 +235,41 @@ function switch_console_call_cluster_op(array $site, string $env, array $extraPa
     ];
 }
 
+function switch_console_norm_fa(string $s): string {
+    $s = trim($s);
+    $s = str_replace(["\xD9\x8A", "\xD9\x83", "\xE2\x80\x8C"], ["\xDB\x8C", "\xDA\xA9", ''], $s);
+    return $s;
+}
+
+function switch_console_fetch_authoritative_cluster(array $site): array {
+    $best = null;
+    $bestEpoch = -1;
+    foreach (['pwa', 'pwa-ir2'] as $env) {
+        try {
+            $r = switch_console_call_cluster_op($site, $env, ['cluster_op' => 'status']);
+            $cfg = is_array($r['parsed']['config'] ?? null) ? $r['parsed']['config'] : null;
+            if ($cfg !== null) {
+                $ep = (int) ($cfg['switch_epoch'] ?? 1);
+                if ($ep > $bestEpoch) {
+                    $best = $cfg;
+                    $bestEpoch = $ep;
+                }
+            }
+        } catch (Throwable $_) {}
+    }
+    if (is_array($best)) return $best;
+    try {
+        $fallback = de_mirror_fetch_cluster_row($site);
+        if (is_array($fallback)) return $fallback;
+    } catch (Throwable $_) {}
+    return [];
+}
+
 function switch_console_status(): array {
     $site = stylist_admin_site();
     if (!is_array($site)) return ['ok' => false, 'error' => 'site_not_configured'];
 
-    $cluster = null;
-    try { $cluster = de_mirror_fetch_cluster_row($site); } catch (Throwable $_) {}
+    $cluster = switch_console_fetch_authoritative_cluster($site);
     $primaryUrl = rtrim((string) ($cluster['primary_pwa_url'] ?? 'https://pwa.redlilium.ir'), '/');
     $standbyUrl = rtrim((string) ($cluster['standby_pwa_url'] ?? 'https://ap1.stylistcrm.ir'), '/');
     $activeSlot = (($cluster['active_primary'] ?? 'primary') === 'standby') ? 'standby' : 'primary';
@@ -294,14 +323,14 @@ function switch_console_execute_switch(string $mode, string $targetSlot, string 
     if (!is_array($site)) return ['ok' => false, 'error' => 'site_not_configured'];
 
     $steps = [];
-    $cluster = null;
-    try { $cluster = de_mirror_fetch_cluster_row($site); } catch (Throwable $_) {}
+    $cluster = switch_console_fetch_authoritative_cluster($site);
     $curSlot = (($cluster['active_primary'] ?? 'primary') === 'standby') ? 'standby' : 'primary';
     $curEpoch = max(1, (int) ($cluster['switch_epoch'] ?? 1));
     $nextEpoch = $curEpoch + 1;
 
     $sourceEnv = ($curSlot === 'standby') ? 'pwa-ir2' : 'pwa';
     $targetEnv = ($targetSlot === 'standby') ? 'pwa-ir2' : 'pwa';
+    $peerEnv   = ($targetSlot === 'standby') ? 'pwa' : 'pwa-ir2';
     $primaryUrl = rtrim((string) ($cluster['primary_pwa_url'] ?? 'https://pwa.redlilium.ir'), '/');
     $standbyUrl = rtrim((string) ($cluster['standby_pwa_url'] ?? 'https://ap1.stylistcrm.ir'), '/');
 
@@ -312,15 +341,15 @@ function switch_console_execute_switch(string $mode, string $targetSlot, string 
         return ['ok' => false, 'error' => 'target_host_unreachable', 'steps' => $steps];
     }
 
-    // 2) For planned switchover or switchback (non-emergency): fence source + drain change_log to seq_gap=0
-    if ($mode !== 'emergency') {
-        $fence = switch_console_call_cluster_op($site, $sourceEnv, [
+    // 2) For planned switchover or switchback (non-emergency): fence peer + drain change_log to seq_gap=0
+    if ($mode !== 'emergency' && $peerEnv !== $targetEnv) {
+        $fence = switch_console_call_cluster_op($site, $peerEnv, [
             'cluster_op' => 'fence_writes',
             'new_epoch'  => $nextEpoch,
             'new_holder' => ($targetSlot === 'standby') ? 'host2' : 'host1',
             'note'       => $note ?: ('switch-console:' . $mode),
         ]);
-        $steps[] = ['step' => 'fence_source', 'ok' => $fence['ok'], 'env' => $sourceEnv, 'error' => $fence['error']];
+        $steps[] = ['step' => 'fence_source', 'ok' => $fence['ok'], 'env' => $peerEnv, 'error' => $fence['error']];
         if (!$fence['ok']) {
             return ['ok' => false, 'error' => 'fence_source_failed: ' . $fence['error'], 'steps' => $steps];
         }
@@ -352,14 +381,18 @@ function switch_console_execute_switch(string $mode, string $targetSlot, string 
         return ['ok' => false, 'error' => 'promote_target_failed: ' . $prom['error'], 'steps' => $steps];
     }
 
-    // 4) Mirror updated system_cluster_config back to the other host (best-effort in emergency mode)
-    $syncCfg = switch_console_call_cluster_op($site, $sourceEnv, [
-        'cluster_op'     => 'sync_cluster_config',
-        'active_primary' => $targetSlot,
-        'switch_epoch'   => $nextEpoch,
-        'note'           => $note ?: ('switch-console:' . $mode),
+    // 4) Mirror updated system_cluster_config back to the peer host (exact cluster_config schema)
+    $updatedCfg = array_merge($cluster, [
+        'active_primary'   => $targetSlot,
+        'switch_epoch'     => $nextEpoch,
+        'last_switch_note' => $note ?: ('switch-console:' . $mode),
     ]);
-    $steps[] = ['step' => 'sync_peer_config', 'ok' => $syncCfg['ok'], 'env' => $sourceEnv, 'note' => $syncCfg['ok'] ? 'synced' : 'peer_offline_will_catch_up'];
+    $syncCfg = switch_console_call_cluster_op($site, $peerEnv, [
+        'cluster_op'         => 'sync_cluster_config',
+        'cluster_config'     => $updatedCfg,
+        'suppress_changelog' => true,
+    ]);
+    $steps[] = ['step' => 'sync_peer_config', 'ok' => $syncCfg['ok'], 'env' => $peerEnv, 'error' => $syncCfg['error'], 'note' => $syncCfg['ok'] ? 'synced' : 'peer_offline_will_catch_up'];
 
     // 5) Resign & publish https://stylistcrm.ir/endpoints.json immediately
     $epSync = stylist_admin_sync_portal_endpoints(true);
@@ -439,7 +472,7 @@ function switch_console_handle_request(array $req, ?array $server = null): array
     }
 
     if ($action === 'switch_planned') {
-        $confirm = trim((string) ($req['confirm'] ?? ''));
+        $confirm = switch_console_norm_fa((string) ($req['confirm'] ?? ''));
         $target  = (($req['target'] ?? '') === 'standby') ? 'standby' : 'primary';
         if ($confirm !== 'تغییر') {
             return [400, ['ok' => false, 'error' => 'confirm_required', 'expected' => 'تغییر']];
@@ -449,7 +482,7 @@ function switch_console_handle_request(array $req, ?array $server = null): array
     }
 
     if ($action === 'failover_emergency') {
-        $confirm = trim((string) ($req['confirm'] ?? ''));
+        $confirm = switch_console_norm_fa((string) ($req['confirm'] ?? ''));
         if ($confirm !== 'اضطراری') {
             return [400, ['ok' => false, 'error' => 'confirm_required', 'expected' => 'اضطراری']];
         }
@@ -458,7 +491,7 @@ function switch_console_handle_request(array $req, ?array $server = null): array
     }
 
     if ($action === 'switchback_to_primary') {
-        $confirm = trim((string) ($req['confirm'] ?? ''));
+        $confirm = switch_console_norm_fa((string) ($req['confirm'] ?? ''));
         if ($confirm !== 'برگشت') {
             return [400, ['ok' => false, 'error' => 'confirm_required', 'expected' => 'برگشت']];
         }

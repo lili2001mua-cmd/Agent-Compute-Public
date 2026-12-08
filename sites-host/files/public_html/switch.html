@@ -206,6 +206,7 @@
             </select>
             <input id="confirmPlanned" class="input" type="text" placeholder='برای تأیید بنویسید: تغییر'>
             <button id="btnPlanned" class="btn btn-gold" type="button">اجرای تغییرِ برنامه‌ریزی‌شده</button>
+            <div id="fbPlanned" class="err-msg hidden"></div>
           </div>
 
           <!-- ۲) جابه‌جایی اضطراری -->
@@ -214,6 +215,7 @@
             <p>فقط وقتی نت‌افراز به‌طورِ کامل قطع شده: ابرآروان فوراً با جهشِ ۱۰۰هزارتاییِ شمارنده‌ها سرورِ اصلی می‌شود و نشانیِ اپ‌ها به ابرآروان سوییچ می‌کند.</p>
             <input id="confirmEmergency" class="input" type="text" placeholder='برای تأیید بنویسید: اضطراری'>
             <button id="btnEmergency" class="btn btn-danger" type="button">ارتقای اضطراریِ ابرآروان</button>
+            <div id="fbEmergency" class="err-msg hidden"></div>
           </div>
 
           <!-- ۳) برگشت ایمن به نت‌افراز -->
@@ -222,6 +224,7 @@
             <p>وقتی سیستم روی ابرآروان بوده و نت‌افراز پایدار شده: ابرآروان چند ثانیه قفل می‌شود، همهٔ داده‌های دورانِ قطعی با تأییدِ SHA-256 به نت‌افراز برمی‌گردد و نت‌افراز دوباره اصلی می‌شود.</p>
             <input id="confirmSwitchback" class="input" type="text" placeholder='برای تأیید بنویسید: برگشت'>
             <button id="btnSwitchback" class="btn btn-emerald" type="button">برگشتِ ایمن به نت‌افراز</button>
+            <div id="fbSwitchback" class="err-msg hidden"></div>
           </div>
         </div>
         <div id="actionFeedback" class="ok-msg hidden"></div>
@@ -387,34 +390,62 @@
         } finally { setBusy(false); }
       });
 
-      async function runSwitch(action, extra, confirmInputId) {
-        var fb = $('actionFeedback');
-        fb.classList.add('hidden');
+      function normFa(s) {
+        return String(s || '').trim().replace(/\u064A/g, '\u06CC').replace(/\u0643/g, '\u06A9').replace(/\u200C/g, '');
+      }
+
+      async function runSwitch(action, extra, confirmInputId, expectedWord, inlineFbId) {
+        var fb = $(inlineFbId) || $('actionFeedback');
+        var globalFb = $('actionFeedback');
+        var typed = normFa($(confirmInputId).value);
+        if (typed !== expectedWord) {
+          fb.className = 'err-msg';
+          fb.textContent = 'برای اجرا، ابتدا کلمهٔ «' + expectedWord + '» را دقیقاً در کادرِ بالا بنویسید.';
+          fb.classList.remove('hidden');
+          $(confirmInputId).focus();
+          return;
+        }
+        fb.className = 'ok-msg';
+        fb.textContent = 'در حالِ اجرای عملیات روی هر دو سرور... لطفاً چند ثانیه صبر کنید.';
+        fb.classList.remove('hidden');
+        globalFb.classList.add('hidden');
         setBusy(true);
         log('شروعِ عملیات: ' + action + ' ...');
         try {
-          var res = await api(Object.assign({ action: action }, extra));
+          var res = await api(Object.assign({ action: action }, extra, { confirm: typed }));
           log(res.data);
-          fb.className = (res.data && res.data.ok) ? 'ok-msg' : 'err-msg';
-          fb.textContent = (res.data && res.data.ok)
-            ? ('عملیات با موفقیت انجام شد! سرورِ اصلیِ جدید: ' + (res.data.active_primary === 'standby' ? 'ابرآروان' : 'نت‌افراز') + ' (Epoch ' + res.data.switch_epoch + ')')
-            : ('عملیات انجام نشد: ' + (res.data && res.data.error ? res.data.error : 'خطای ناشناخته'));
+          var ok = !!(res.data && res.data.ok);
+          var msg = ok
+            ? ('عملیات با موفقیت انجام شد! سرورِ اصلیِ جدید: ' + (res.data.active_primary === 'standby' ? 'ابرآروان (سرور دوم)' : 'نت‌افراز (سرور اول)') + ' — دوره (Epoch): ' + res.data.switch_epoch)
+            : ('عملیات انجام نشد: ' + (res.data && res.data.error ? res.data.error : ('خطای HTTP ' + res.status)));
+          fb.className = ok ? 'ok-msg' : 'err-msg';
+          fb.textContent = msg;
           fb.classList.remove('hidden');
-          if (res.data && res.data.ok) {
+          globalFb.className = fb.className;
+          globalFb.textContent = msg;
+          globalFb.classList.remove('hidden');
+          if (ok) {
             $(confirmInputId).value = '';
             await loadStatus();
           }
-        } finally { setBusy(false); }
+        } catch (err) {
+          fb.className = 'err-msg';
+          fb.textContent = 'خطای ارتباط با سرورِ کنترل: ' + (err && err.message ? err.message : 'نامشخص');
+          fb.classList.remove('hidden');
+          log('خطا در اجرای عملیات: ' + (err && err.message ? err.message : err));
+        } finally {
+          setBusy(false);
+        }
       }
 
       $('btnPlanned').addEventListener('click', function () {
-        runSwitch('switch_planned', { target: $('plannedTarget').value, confirm: $('confirmPlanned').value.trim() }, 'confirmPlanned');
+        runSwitch('switch_planned', { target: $('plannedTarget').value }, 'confirmPlanned', 'تغییر', 'fbPlanned');
       });
       $('btnEmergency').addEventListener('click', function () {
-        runSwitch('failover_emergency', { confirm: $('confirmEmergency').value.trim() }, 'confirmEmergency');
+        runSwitch('failover_emergency', {}, 'confirmEmergency', 'اضطراری', 'fbEmergency');
       });
       $('btnSwitchback').addEventListener('click', function () {
-        runSwitch('switchback_to_primary', { confirm: $('confirmSwitchback').value.trim() }, 'confirmSwitchback');
+        runSwitch('switchback_to_primary', {}, 'confirmSwitchback', 'برگشت', 'fbSwitchback');
       });
 
       if (token) {
