@@ -178,26 +178,63 @@ function rt_ai_fire_process(string $processKey, string $jobId, string $runId, ar
     }
 
     if ($mode === 'github_queue') {
-        // Queue-based employees (e.g. Grok/Gemini/Codex) pick up requests from GitHub; optional wake webhook if set in ai-vault.
-        $webhookSent = false;
-        $webhookCode = 0;
-        if (is_array($sec) && !empty($sec['url'])) {
-            $ch = curl_init((string) $sec['url']);
-            $hdrs = ['Content-Type: application/json', 'User-Agent: routine-hohedoc'];
-            if (!empty($sec['token'])) $hdrs[] = 'Authorization: Bearer ' . $sec['token'];
-            if (!empty($sec['header'])) $hdrs[] = (string) $sec['header'];
-            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15, CURLOPT_POST => true, CURLOPT_HTTPHEADER => $hdrs,
-                CURLOPT_POSTFIELDS => json_encode($basePayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
-            curl_exec($ch);
-            $webhookCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-            $webhookSent = ($webhookCode >= 200 && $webhookCode < 300);
-            if (function_exists('r_log')) r_log("ai-dispatch {$processKey} {$runId} via {$alias} (queue+webhook) http={$webhookCode}");
-        } else {
-            if (function_exists('r_log')) r_log("ai-dispatch {$processKey} {$runId} via {$alias} (queue, no webhook)");
-        }
-        return ['state' => 'fired', 'via' => $alias . ' (queue)', 'fired_at' => time(), 'session' => '', 'webhook_sent' => $webhookSent, 'webhook_code' => $webhookCode];
+        return rt_ai_dispatch_queue_result($processKey, $runId, $alias, $sec, $basePayload, $extra);
     }
 
     return ['state' => 'pack', 'why' => "روشِ ناشناخته برای {$alias}"];
+}
+
+/** Send a wake webhook POST with one retry on transient network/5xx errors. */
+function rt_ai_post_webhook(string $url, array $hdrs, string $jsonBody, int $timeout = 15, int $attempts = 2, ?callable $httpFn = null, int $sleepSec = 2): int {
+    $code = 0;
+    for ($i = 1; $i <= max(1, $attempts); $i++) {
+        if ($httpFn !== null) {
+            $code = (int) $httpFn($url, $hdrs, $jsonBody, $timeout);
+        } else {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => $timeout,
+                CURLOPT_POST => true,
+                CURLOPT_HTTPHEADER => $hdrs,
+                CURLOPT_POSTFIELDS => $jsonBody,
+            ]);
+            curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+        }
+        if ($code >= 200 && $code < 300) return $code;
+        if (($code === 0 || $code >= 500) && $i < $attempts) {
+            if ($sleepSec > 0) sleep($sleepSec);
+            continue;
+        }
+        return $code;
+    }
+    return $code;
+}
+
+/** Dispatch a github_queue employee: require a 2xx wake webhook unless allow_no_webhook is explicitly set. */
+function rt_ai_dispatch_queue_result(string $processKey, string $runId, string $alias, ?array $sec, array $basePayload, array $extra = [], ?callable $httpFn = null, int $sleepSec = 2): array {
+    $hasUrl = is_array($sec) && !empty($sec['url']);
+    if (!$hasUrl) {
+        if (function_exists('r_log')) r_log("ai-dispatch {$processKey} {$runId} via {$alias} (queue, no webhook)");
+        if (!empty($extra['allow_no_webhook'])) {
+            return ['state' => 'fired', 'via' => $alias . ' (queue)', 'fired_at' => time(), 'session' => '', 'webhook_sent' => false, 'webhook_code' => 0];
+        }
+        return ['state' => 'pack', 'why' => "وب‌هوکِ بیدارباشِ {$alias} در گاوصندوقِ هاست نیست", 'webhook_sent' => false, 'webhook_code' => 0];
+    }
+    $hdrs = ['Content-Type: application/json', 'User-Agent: routine-hohedoc'];
+    if (!empty($sec['token'])) $hdrs[] = 'Authorization: Bearer ' . $sec['token'];
+    if (!empty($sec['header'])) $hdrs[] = (string) $sec['header'];
+    $jsonBody = (string) json_encode($basePayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $webhookCode = rt_ai_post_webhook((string) $sec['url'], $hdrs, $jsonBody, 15, 2, $httpFn, $sleepSec);
+    $webhookSent = ($webhookCode >= 200 && $webhookCode < 300);
+    if (function_exists('r_log')) r_log("ai-dispatch {$processKey} {$runId} via {$alias} (queue+webhook) http={$webhookCode}");
+    if ($webhookSent) {
+        return ['state' => 'fired', 'via' => $alias . ' (queue)', 'fired_at' => time(), 'session' => '', 'webhook_sent' => true, 'webhook_code' => $webhookCode];
+    }
+    if (rt_ai_is_rate_limited($webhookCode)) {
+        return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} (429)", 'code' => 429, 'retry' => 3600, 'webhook_sent' => false, 'webhook_code' => 429];
+    }
+    return ['state' => 'pack', 'why' => "وب‌هوکِ بیدارباشِ {$alias} پاسخِ خطا داد (HTTP {$webhookCode})", 'webhook_sent' => false, 'webhook_code' => $webhookCode];
 }
