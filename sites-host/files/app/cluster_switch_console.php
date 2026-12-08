@@ -477,18 +477,28 @@ function switch_console_handle_request(array $req, ?array $server = null): array
 function switch_console_ensure_parked_bridge(): void {
     $root = realpath(DH_ROOT) ?: DH_ROOT;
     $pub = dirname($root) . '/hohedoc.ir/public_html';
-    if (!is_dir($pub) || !is_writable($pub)) {
+    $srcHtml = $root . '/public_html/switch.html';
+    if (!is_dir($pub) || !is_writable($pub) || !is_file($srcHtml)) {
         return;
     }
-    $files = [
-        'switch.php'     => "<?php\nrequire dirname(__DIR__, 2) . '/sites.hohedoc.ir/public_html/switch.php';\n",
-        'switch-api.php' => "<?php\nrequire dirname(__DIR__, 2) . '/sites.hohedoc.ir/public_html/switch-api.php';\n",
-    ];
-    foreach ($files as $name => $content) {
-        $dest = $pub . '/' . $name;
-        if (!is_file($dest) || @file_get_contents($dest) !== $content) {
-            @file_put_contents($dest, $content, LOCK_EX);
-        }
+    $html = (string) @file_get_contents($srcHtml);
+    if ($html === '') {
+        return;
+    }
+    $switchPhp = "<?php\n"
+        . "header('Content-Type: text/html; charset=utf-8');\n"
+        . "header('Cache-Control: no-store, no-cache, must-revalidate');\n"
+        . "header('X-Frame-Options: DENY');\n"
+        . "header('X-Content-Type-Options: nosniff');\n"
+        . "?>\n" . $html;
+    $dest = $pub . '/switch.php';
+    if (!is_file($dest) || @file_get_contents($dest) !== $switchPhp) {
+        @file_put_contents($dest, $switchPhp, LOCK_EX);
+    }
+    // Remove unused cross-domain forwarder if previously written
+    $oldApi = $pub . '/switch-api.php';
+    if (is_file($oldApi)) {
+        @unlink($oldApi);
     }
     $htPath = $pub . '/.htaccess';
     $marker = '# SWITCH_STYLISTCRM_BRIDGE_V1';

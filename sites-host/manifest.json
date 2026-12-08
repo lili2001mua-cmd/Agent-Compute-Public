@@ -1,8 +1,8 @@
 {
-  "version": "20261208184527",
+  "version": "20261208185336",
   "files": {
     "app/branches.php": "1485a102188e83165111d1d23ce79a2fced2cc6fed0dd7719b31107262f74f1e",
-    "app/cluster_switch_console.php": "80b8d96ab10fa4c5890d5283885b959157c9063a01f0d62101bcf14742682d0e",
+    "app/cluster_switch_console.php": "dde3bcdb65f65bfa4f61de5b5711182f75ab6c12a87d976881fee00986e38aa6",
     "app/da_provision.php": "d2985467fa7f3d02e832e302dc46c5e6bd84e79fee0a21bad2ec8c01bc3e1b45",
     "app/db_parity_audit.php": "eeed7a13dd0fed6059177663d9724fec85a2a513bdeb26de5c5d92ec04c3a2ea",
     "app/de_mirror_sync.php": "2d334c24d8439e6c9b28545368de2cdc50f4d314e80c65b66893917b5e058964",
@@ -25,7 +25,7 @@
     "public_html/iran-backup.php": "64e3f9ae66545256107c3f180e06f96633edd706bf6b165421276a3076bd925c",
     "public_html/status.php": "c92dfba9c1a983ea82b68416995563a1863557cfe53533408d629dc8672a536f",
     "public_html/switch-api.php": "a3d8d7dad8cf06f94d5635e8548e9e0f4f19c773e8f4b1a3e4cf8ca8106d77a2",
-    "public_html/switch.html": "6f4264bb294264e9720f5ec5452b7553e9d8feaf10ed8868c7994906c2060463",
+    "public_html/switch.html": "2f11609fabcfc86baa5cc91c7e12cc7864a445952f81800b1d4f3759e39dc19e",
     "public_html/switch.php": "e93b071cd1fbd22f958c51b0e7e98f505d891d313aee58a0416df3a3c4479add"
   }
 }
