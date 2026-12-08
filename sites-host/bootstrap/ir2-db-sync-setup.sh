@@ -27,11 +27,20 @@ fi
 # shellcheck disable=SC1090
 source "$CREDS_FILE"
 
-echo "[0/4] Enabling X-Forwarded-Proto HTTPS=on in Apache vhosts (prevents .htaccess 301 loop behind ArvanCloud CDN)..."
-if [[ -f /etc/apache2/sites-available/stylist-3env.conf ]] && ! grep -q 'X-Forwarded-Proto' /etc/apache2/sites-available/stylist-3env.conf; then
-  sed -i 's|<VirtualHost \*:80>|<VirtualHost *:80>\n    SetEnvIf X-Forwarded-Proto "https" HTTPS=on|' /etc/apache2/sites-available/stylist-3env.conf
-  apache2ctl configtest && systemctl reload apache2
-fi
+echo "[0/4] Disabling mod_rewrite inside deploy/ and guarding HTTPS redirect behind ArvanCloud CDN..."
+for d in \
+  "${BASE_DIR}/pwa.stylistcrm.ir/public_html/deploy" \
+  "${BASE_DIR}/hub.stylistcrm.ir/public_html/deploy" \
+  "${BASE_DIR}/help.stylistcrm.ir/public_html/public/deploy"; do
+  mkdir -p "$d"
+  printf 'RewriteEngine Off\n' > "${d}/.htaccess"
+  chown www-data:www-data "${d}/.htaccess"
+done
+for hta in "${BASE_DIR}/pwa.stylistcrm.ir/public_html/.htaccess" "${BASE_DIR}/hub.stylistcrm.ir/public_html/.htaccess"; do
+  if [[ -f "$hta" ]] && ! grep -q 'X-Forwarded-Proto' "$hta"; then
+    sed -i 's/RewriteCond %{HTTPS} off/RewriteCond %{HTTPS} off\nRewriteCond %{HTTP:X-Forwarded-Proto} !https/' "$hta"
+  fi
+done
 
 echo "[1/4] Writing config/database.local.php and database.php loader for pwa and hub..."
 for env_dir in "${BASE_DIR}/pwa.stylistcrm.ir/public_html/config" "${BASE_DIR}/hub.stylistcrm.ir/public_html/config"; do
@@ -87,7 +96,7 @@ $ch = curl_init($url);
 curl_setopt_array($ch, [
     CURLOPT_POST => true,
     CURLOPT_POSTFIELDS => $body,
-    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Lilium-Sig: ' . $sig],
+    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Signature: sha256=' . $sig],
     CURLOPT_FILE => $fp,
     CURLOPT_TIMEOUT => 300,
     CURLOPT_CONNECTTIMEOUT => 20,
@@ -139,7 +148,7 @@ function primary_query(string $url, string $secret, string $sql): array {
     curl_setopt_array($ch, [
         CURLOPT_POST => true,
         CURLOPT_POSTFIELDS => $body,
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Lilium-Sig: ' . $sig],
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Signature: sha256=' . $sig],
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT => 25,
     ]);
