@@ -9,10 +9,14 @@ $deployed = @json_decode((string) @file_get_contents(studio_var('deployed.json')
 $lastTick = (int) @file_get_contents(studio_var('last-tick.txt'));
 $present = [];
 foreach (['ADMIN_KEY', 'HF_API_KEY_ID', 'HF_API_KEY_SECRET'] as $k) $present[$k] = studio_secret($k) !== '';
+// vault: state + key NAMES only (never a value) — lets the holding compare the two bridges' vaults by name.
+$vj = @json_decode((string) @file_get_contents(studio_var('vault.json')), true);
+$vault = is_array($vj) ? ['state' => $vj['state'] ?? null, 'keys' => array_values(array_filter((array) ($vj['keys'] ?? []), 'is_string'))] : null;
 $states = [];
 foreach (glob(queue_dir() . '/*.json') ?: [] as $p) { $s = json_decode((string) file_get_contents($p), true)['state'] ?? '?'; $states[$s] = ($states[$s] ?? 0) + 1; }
 echo json_encode([
     'php' => PHP_VERSION,
+    'vault' => $vault,
     'deployed' => $deployed,
     'last_tick_age_s' => $lastTick ? time() - $lastTick : null,
     'secrets_present' => $present,
