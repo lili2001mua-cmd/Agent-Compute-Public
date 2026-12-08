@@ -15,6 +15,32 @@ r_flush_outbox();
 if (!$prev) r_notify('🟢 routine.hohedoc.ir نصب شد و ساعتِ روتین‌ها روی هاست راه افتاد.');
 elseif (time() - $prev > 15 * 60) r_notify('⚠️ کرونِ routine.hohedoc.ir حدودِ ' . round((time() - $prev) / 60) . ' دقیقه خواب بود؛ نوبت‌های جاافتادهٔ کوتاه شلیک و بقیه بستهٔ دستی می‌شوند.');
 
+// Dual-bridge standby guard: Bridge 1 (hohe1.ir under /var/www/hohedoc/) is primary;
+// Bridge 2 (hohedoc.ir) stays in silent standby while Bridge 1 is healthy (<15 min tick),
+// preventing duplicate fires and automatically taking over if Bridge 1 goes down.
+$__isPrimary = str_starts_with((string) realpath(R_ROOT), '/var/www/hohedoc/');
+$__standby = ['standby' => false, 'role' => $__isPrimary ? 'primary' : 'secondary', 'checked_at' => time()];
+if (!$__isPrimary) {
+    $ch = curl_init('https://routine.hohe1.ir/status.php');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8, CURLOPT_USERAGENT => 'routine-standby-check/1']);
+    $raw = curl_exec($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    $pj = is_string($raw) ? json_decode($raw, true) : null;
+    $pAge = is_array($pj) && isset($pj['last_tick_age_s']) ? (int) $pj['last_tick_age_s'] : 999999;
+    $pHalted = is_array($pj) ? !empty($pj['halted']) : true;
+    if ($code === 200 && is_array($pj) && $pAge < 900 && !$pHalted) {
+        $__standby['standby'] = true;
+        $__standby['primary'] = 'routine.hohe1.ir';
+        $__standby['primary_tick_age_s'] = $pAge;
+        r_write_json('standby.json', $__standby);
+        flock($lock, LOCK_UN);
+        exit;
+    }
+    $__standby['takeover_reason'] = $code !== 200 ? "primary_http_$code" : ($pHalted ? 'primary_halted' : "primary_stale_{$pAge}s");
+}
+r_write_json('standby.json', $__standby);
+
 r_probe_country();          // daily, armed or not: status.php shows where the host fires from
 require_once __DIR__ . '/ai-dispatch.php';
 try { rt_ai_sync_legacy_claude_keys(); } catch (Throwable $e) { r_log('ai-legacy-sync ' . substr($e->getMessage(), 0, 200)); }

@@ -29,6 +29,7 @@ echo json_encode([
     'github_read_token_present' => r_secret('GITHUB_READ_TOKEN') !== '',
     'armed' => r_armed(),
     'halted' => r_read_json('halt.json')['halted'] ?? false,
+    'standby' => r_read_json('standby.json') ?: null,
     'host_country' => $probe['country'] ?? null,
     'keys_present' => $keys,
     'key_problems' => $k['problems'],
