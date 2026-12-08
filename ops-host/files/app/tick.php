@@ -93,6 +93,10 @@ ops_vault_capsule_tick();
 require_once __DIR__ . '/token_watch.php';
 ops_token_watch_tick();
 
+// Daily two-bridge parity watch (app/sync_watch.php): deployed version + vault key NAMES per subdomain; the holding's sync-steward runner.
+require_once __DIR__ . '/sync_watch.php';
+ops_sync_watch_tick();
+
 // chain-bus relay (app/bus.php, 1405-08-13): the long tick polls the private repo's chain-bus branch for ~285 s so a
 // Claude session with GitHub-only network still reaches every holding host. Last in the tick, behind its own lock.
 require_once __DIR__ . '/bus.php';

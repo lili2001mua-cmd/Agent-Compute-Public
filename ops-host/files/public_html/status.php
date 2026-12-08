@@ -39,5 +39,11 @@ echo json_encode([
         if (!is_array($x)) return null;
         return ['checked_utc' => $x['checked_utc'] ?? null, 'warn_days' => $x['warn_days'] ?? 10, 'tokens' => $x['tokens'] ?? []];
     })(),
+    'sync_watch' => (function () {
+        $x = @json_decode((string) @file_get_contents(ops_var('sync-watch.json')), true);
+        if (!is_array($x)) return null;
+        return ['checked_utc' => $x['checked_utc'] ?? null, 'diverged' => $x['diverged'] ?? [],
+                'verdicts' => array_map(fn($r) => $r['verdict'] ?? 'unknown', $x['subs'] ?? [])];
+    })(),
     'routines' => $rows,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
