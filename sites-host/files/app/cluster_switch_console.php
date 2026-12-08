@@ -15,6 +15,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/sites.php';
+if (is_file(__DIR__ . '/da_provision.php')) {
+    require_once __DIR__ . '/da_provision.php';
+}
 require_once __DIR__ . '/de_mirror_sync.php';
 require_once __DIR__ . '/db_parity_audit.php';
 require_once __DIR__ . '/stylist_admin_bridge.php';
@@ -64,7 +67,13 @@ function switch_console_load_auth(?string $overridePath = null): ?array {
         if (function_exists('da_vault_dir') && da_vault_dir()) {
             $candidates[] = da_vault_dir() . '/switch-console-auth.php';
         }
+        if (function_exists('hv_vault_dir') && hv_vault_dir()) {
+            $candidates[] = hv_vault_dir() . '/switch-console-auth.php';
+        }
         $domainsDir = dirname(DH_ROOT);
+        $candidates[] = dirname($domainsDir) . '/holding-vault/switch-console-auth.php';
+        $candidates[] = $domainsDir . '/holding-vault/switch-console-auth.php';
+        $candidates[] = DH_ROOT . '/holding-vault/switch-console-auth.php';
         foreach (glob($domainsDir . '/*/holding-vault/switch-console-auth.php') ?: [] as $cand) {
             $candidates[] = $cand;
         }
