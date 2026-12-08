@@ -31,7 +31,7 @@ function holding_owner(): string {
 }
 define('REPO', holding_owner() . '/Agent-Compute-Public');
 const REF_FILE = __DIR__ . '/deploy-ref.txt';          // optional override of the branch
-const DEFAULT_REF = 'claude/external-runner-server-review-aznpnn';
+const DEFAULT_REF = 'main';
 const BASE = __DIR__;
 const LOG = __DIR__ . '/var/deploy.log';
 
