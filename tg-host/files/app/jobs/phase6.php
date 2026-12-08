@@ -948,6 +948,10 @@ function tg_chain_button_poll(): void {
     if (time() - (int) $st['last_poll'] < 50) return;
     $st['last_poll'] = time();
     $r = tg_bot_call('getUpdates', ['offset' => (int) $st['offset'], 'timeout' => 0, 'allowed_updates' => json_encode(['message', 'callback_query'])]);
+    if (empty($r['ok']) && (int) ($r['error_code'] ?? 0) === 409 && str_contains(strtolower((string) ($r['description'] ?? '')), 'webhook')) {
+        tg_bot_call('deleteWebhook', ['drop_pending_updates' => false]);
+        $r = tg_bot_call('getUpdates', ['offset' => (int) $st['offset'], 'timeout' => 0, 'allowed_updates' => json_encode(['message', 'callback_query'])]);
+    }
     // diagnostics (status.php): did the poll hear Telegram at all? (a webhook on the bot makes getUpdates fail with 409)
     $bp = tg_read_json(tg_var('bot-poll.json')) ?? [];
     $ncb = count(array_filter($r['result'] ?? [], fn($u) => isset($u['callback_query'])));
