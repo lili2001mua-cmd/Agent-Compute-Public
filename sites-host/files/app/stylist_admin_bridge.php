@@ -790,6 +790,7 @@ function stylist_vault_seed_files(array $files): array {
         'arvan-s3-stylistcrm.php'       => 1,
         'stylistcrm-endpoints-priv.pem' => 1,
         'cafebazaar-pishkhan.secret'    => 1,
+        'switch-console-auth.php'       => 1,
     ];
     if (!$files) {
         return [400, ['ok' => false, 'error' => 'files list required']];
