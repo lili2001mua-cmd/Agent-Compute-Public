@@ -1,9 +1,9 @@
 {
-  "version": "20261208141017",
+  "version": "20261208160714",
   "files": {
-    "app/ai-dispatch.php": "7ca7b54bf0d632e9e197f8be17188efd645bae728233c9ad8b78319765c0ca22",
+    "app/ai-dispatch.php": "32bb0a0fab56afe19cc022eaff972415484a34f871e47c3113ed661bad5c3f64",
     "app/dispatch.flag": "dc083dbe056a217097b6d6aba9e34f057b5f728b2fa63d0099a5e3c3f297cb5a",
-    "app/dispatch.php": "b3f340c45128691e231a84c1c2323462e9da9034eec40f14ad0d479c5c8a292c",
+    "app/dispatch.php": "6a9a38efcd4b5c93191adcbdef1a7f62217a45667e44b8956545ffce3fe0a8dc",
     "app/jobs.json": "86da050e0da7b5da91e1a42b4711dfba327aaac50a09be912b97d0a6d1f9c752",
     "app/lib.php": "5c222b92f83b5cf9114da9efb69fe2e9d289f71ce67fd3f5779121c00128904c",
     "app/session-command-fire.php": "44378b601448f0ac5b64756f7d2e92ed5fe2823fe7e086588b26abf294fae0b4",

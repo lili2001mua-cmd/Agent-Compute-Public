@@ -151,9 +151,12 @@ function rt_ai_fire_process(string $processKey, string $jobId, string $runId, ar
         return ['state' => 'pack', 'why' => "پاسخِ خطا از {$alias} (HTTP {$code})"];
     }
 
+    $doneSuffix = !empty($extra['done_path'])
+        ? " در پایانِ اجرا حتماً فایلِ پایانِ {$extra['done_path']} را با محتوای JSON (`{\"status\":\"done\",\"run_id\":\"{$runId}\",\"job\":\"{$jobId}\"}` یا در صورتِ یافتهٔ باز `\"status\":\"partial\"`) روی شاخهٔ main کامیت و پوش کن تا ساعتِ هاست پایانِ کار را ثبت کند."
+        : "";
     $defaultInstruction = !empty($extra['runbook'])
-        ? "مخزن Agent-Project-Backup را از شاخهٔ main تازه کن و فایل {$extra['runbook']} را با شناسهٔ {$runId} عیناً اجرا کن."
-        : "مخزن Agent-Project-Backup را از شاخهٔ main تازه کن و کارِ {$processKey} ({$jobId} · {$runId}) را طبقِ رانبوکِ مربوط اجرا کن.";
+        ? "مخزن Agent-Project-Backup را از شاخهٔ main تازه کن و فایل {$extra['runbook']} را با شناسهٔ {$runId} عیناً اجرا کن." . $doneSuffix
+        : "مخزن Agent-Project-Backup را از شاخهٔ main تازه کن و کارِ {$processKey} ({$jobId} · {$runId}) را طبقِ رانبوکِ مربوط اجرا کن." . $doneSuffix;
     $basePayload = ['repo' => R_PRIVATE_REPO, 'branch' => 'main', 'process' => $processKey, 'job' => $jobId, 'run_id' => $runId, 'instruction' => (string) ($extra['instruction'] ?? $defaultInstruction)] + $extra;
 
     if ($mode === 'webhook' || $mode === 'api_key') {

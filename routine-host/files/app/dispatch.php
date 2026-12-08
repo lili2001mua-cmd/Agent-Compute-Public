@@ -186,7 +186,8 @@ function r_clock_tick(): void {
         if (!empty($job['id']) && is_file(__DIR__ . '/ai-dispatch.php')) {
             require_once __DIR__ . '/ai-dispatch.php';
             $procKey = ($job['id'] === 'nightly-pool') ? 'trainer.nightly' : ('routine.' . $job['id']);
-            $res = rt_ai_fire_process($procKey, $job['id'], $runId, ['runbook' => $job['runbook'] ?? '']);
+            $doneFile = str_replace('{run_id}', $runId, (string) ($job['done_path'] ?? ''));
+            $res = rt_ai_fire_process($procKey, $job['id'], $runId, ['runbook' => $job['runbook'] ?? '', 'done_path' => $doneFile]);
         }
         if ($res === null) $res = r_dispatch($job, $runId, $keys, $health);
         if ($res['state'] === 'halt') {
