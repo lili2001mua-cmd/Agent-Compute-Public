@@ -14,6 +14,7 @@ const DA_VALID_OPS = [
     'sync_repo_to_de'       => 1,
     'clone_db_to_de'        => 1,
     'retire_stylist_de'     => 1,
+    'add_domain_pointer'    => 1,
 ];
 
 function da_vault_dir(): ?string {
@@ -118,6 +119,12 @@ function da_queue_job(array $req, string $id, string $actor): array {
         $dbSuffix = strtolower(trim((string) ($params['db_suffix'] ?? '')));
         if (!da_db_suffix_ok($dbSuffix)) return [400, ['ok' => false, 'error' => 'invalid db_suffix']];
         $clean = ['db_suffix' => $dbSuffix];
+    } elseif ($op === 'add_domain_pointer') {
+        $from = strtolower(trim((string) ($params['from'] ?? '')));
+        $target = strtolower(trim((string) ($params['target_domain'] ?? 'sites.hohedoc.ir')));
+        if ($from !== 'switch.stylistcrm.ir') return [400, ['ok' => false, 'error' => 'pointer_from_not_allowlisted']];
+        if (!in_array($target, ['sites.hohedoc.ir', 'hohedoc.ir'], true)) return [400, ['ok' => false, 'error' => 'pointer_target_not_allowlisted']];
+        $clean = ['from' => $from, 'target_domain' => $target];
     }
 
     $job = [
@@ -249,6 +256,18 @@ function da_execute_job(array $job, array $cfg): array {
     $p = is_array($job['params'] ?? null) ? $job['params'] : [];
     $domain = $cfg['domain'];
     $user = $cfg['user'];
+
+    if ($op === 'add_domain_pointer') {
+        $from = (string) ($p['from'] ?? '');
+        $target = (string) ($p['target_domain'] ?? 'sites.hohedoc.ir');
+        $r = da_api_call($cfg, 'CMD_API_DOMAIN_POINTER', [
+            'action' => 'add',
+            'domain' => $target,
+            'from'   => $from,
+            'alias'  => 'yes',
+        ]);
+        return ['ok' => $r['ok'], 'op' => $op, 'from' => $from, 'target_domain' => $target, 'api' => $r];
+    }
 
     if ($op === 'create_subdomain') {
         $sub = (string) $p['subdomain'];
