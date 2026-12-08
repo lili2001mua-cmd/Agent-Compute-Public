@@ -56,7 +56,7 @@ function stylist_admin_hosts_info(): array {
     if (is_array($site)) {
         try {
             $envs = $site['envs'] ?? [];
-            foreach (['pwa' => 'primary_pwa', 'hub' => 'primary_hub', 'pwa-de' => 'standby_pwa', 'hub-de' => 'standby_hub'] as $k => $field) {
+            foreach (['pwa' => 'primary_pwa', 'hub' => 'primary_hub', 'pwa-ir2' => 'standby_pwa', 'hub-ir2' => 'standby_hub'] as $k => $field) {
                 $raw = $envs[$k] ?? '';
                 $u = is_array($raw) ? (string) ($raw['url'] ?? '') : (string) $raw;
                 if ($u !== '') {
@@ -70,30 +70,27 @@ function stylist_admin_hosts_info(): array {
             // leave empty if sites.php unavailable in isolated unit test
         }
     }
-    if (PHP_SAPI === 'cli' && function_exists('de_mirror_open_pdo')) {
+    if (PHP_SAPI === 'cli' && is_array($site) && function_exists('de_mirror_fetch_cluster_row')) {
         try {
-            $pdo = de_mirror_open_pdo();
-            if ($pdo !== null) {
-                $row = $pdo->query("SELECT active_primary, primary_pwa_url, primary_hub_url, standby_pwa_url, standby_hub_url, switch_epoch FROM `system_cluster_config` WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
-                if (is_array($row)) {
-                    $p1Pwa = rtrim((string) ($row['primary_pwa_url'] ?? ''), '/');
-                    $p1Hub = rtrim((string) ($row['primary_hub_url'] ?? ''), '/');
-                    $p2Pwa = rtrim((string) ($row['standby_pwa_url'] ?? ''), '/');
-                    $p2Hub = rtrim((string) ($row['standby_hub_url'] ?? ''), '/');
-                    $act   = (($row['active_primary'] ?? 'primary') === 'standby') ? 'standby' : 'primary';
-                    $out['active_primary'] = $act;
-                    $out['switch_epoch']   = max(1, (int) ($row['switch_epoch'] ?? 1));
-                    if ($act === 'standby') {
-                        if ($p2Pwa !== '') $out['primary_pwa'] = $p2Pwa;
-                        if ($p2Hub !== '') $out['primary_hub'] = $p2Hub;
-                        if ($p1Pwa !== '') $out['standby_pwa'] = $p1Pwa;
-                        if ($p1Hub !== '') $out['standby_hub'] = $p1Hub;
-                    } else {
-                        if ($p1Pwa !== '') $out['primary_pwa'] = $p1Pwa;
-                        if ($p1Hub !== '') $out['primary_hub'] = $p1Hub;
-                        if ($p2Pwa !== '') $out['standby_pwa'] = $p2Pwa;
-                        if ($p2Hub !== '') $out['standby_hub'] = $p2Hub;
-                    }
+            $row = de_mirror_fetch_cluster_row($site);
+            if (is_array($row)) {
+                $p1Pwa = rtrim((string) ($row['primary_pwa_url'] ?? ''), '/');
+                $p1Hub = rtrim((string) ($row['primary_hub_url'] ?? ''), '/');
+                $p2Pwa = rtrim((string) ($row['standby_pwa_url'] ?? ''), '/');
+                $p2Hub = rtrim((string) ($row['standby_hub_url'] ?? ''), '/');
+                $act   = (($row['active_primary'] ?? 'primary') === 'standby') ? 'standby' : 'primary';
+                $out['active_primary'] = $act;
+                $out['switch_epoch']   = max(1, (int) ($row['switch_epoch'] ?? 1));
+                if ($act === 'standby') {
+                    if ($p2Pwa !== '') $out['primary_pwa'] = $p2Pwa;
+                    if ($p2Hub !== '') $out['primary_hub'] = $p2Hub;
+                    if ($p1Pwa !== '') $out['standby_pwa'] = $p1Pwa;
+                    if ($p1Hub !== '') $out['standby_hub'] = $p1Hub;
+                } else {
+                    if ($p1Pwa !== '') $out['primary_pwa'] = $p1Pwa;
+                    if ($p1Hub !== '') $out['primary_hub'] = $p1Hub;
+                    if ($p2Pwa !== '') $out['standby_pwa'] = $p2Pwa;
+                    if ($p2Hub !== '') $out['standby_hub'] = $p2Hub;
                 }
             }
         } catch (Throwable $_) {
@@ -313,7 +310,7 @@ function stylist_admin_publish_snapshot(bool $forceReleases = false, ?string $co
             'version'     => '2.4.0',
             'build'       => '0.2.0+2',
             'page_url'    => ($hosts['primary_pwa'] ?: 'https://pwa.redlilium.ir') . '/app',
-            'standby_url' => ($hosts['standby_pwa'] ?: 'https://pwa-de.hohedoc.ir') . '/app',
+            'standby_url' => ($hosts['standby_pwa'] ?: 'https://ap1.stylistcrm.ir') . '/app',
         ],
     ];
 
@@ -825,13 +822,13 @@ function stylist_admin_sync_portal_shell(): array {
 
 /** Auto-resign & publish stylistcrm.ir/endpoints.json whenever system_cluster_config hosts or active_primary change. */
 function stylist_admin_sync_portal_endpoints(): array {
-    if (PHP_SAPI !== 'cli' || !function_exists('de_mirror_open_pdo') || !function_exists('dh_var')) {
+    if (PHP_SAPI !== 'cli' || !function_exists('de_mirror_fetch_cluster_row') || !function_exists('dh_var')) {
         return ['synced' => false, 'reason' => 'not_cli'];
     }
+    $site = stylist_admin_site();
+    if (!is_array($site)) return ['synced' => false, 'reason' => 'no_site'];
     try {
-        $pdo = de_mirror_open_pdo();
-        if ($pdo === null) return ['synced' => false, 'reason' => 'no_db'];
-        $row = $pdo->query("SELECT active_primary, primary_pwa_url, standby_pwa_url, primary_label, standby_label, switch_epoch FROM `system_cluster_config` WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+        $row = de_mirror_fetch_cluster_row($site);
         if (!is_array($row)) return ['synced' => false, 'reason' => 'no_cluster_row'];
     } catch (Throwable $_) {
         return ['synced' => false, 'reason' => 'table_not_ready'];
@@ -894,17 +891,10 @@ function stylist_admin_sync_portal_endpoints(): array {
     $signedDoc  = stylist_sign_endpoints_doc($doc, $privPem);
     $signedBody = json_encode($signedDoc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
 
-    // Write local mirror copy under sibling pwa-de/public_html/download/endpoints.json if present
-    $localMirrored = false;
-    foreach (glob($domainsDir . '/pwa-de*/public_html/download') ?: [] as $dlDir) {
-        if (is_dir($dlDir) && is_writable($dlDir)) {
-            $localMirrored = stylist_admin_atomic_json($dlDir . '/endpoints.json', $signedDoc);
-        }
-    }
-
     // Upload to Arvan S3 bucket stylistcrm-portal if S3 credentials exist in secrets or vault
     [$ak, $sk, $ep, $fb, $rg, $bk] = stylist_arvan_s3_config();
     $s3Ok = false;
+    $localMirrored = false;
     if ($ak !== '' && $sk !== '') {
         $s3Ok = stylist_s3_put_public_json($ep, $bk, 'endpoints.json', $signedBody, $ak, $sk, $rg);
         if (!$s3Ok && $fb !== '' && $fb !== $ep) {

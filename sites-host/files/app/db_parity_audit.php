@@ -315,27 +315,44 @@ function db_parity_audit_run(bool $force = true): array {
         return ['ok' => true, 'skipped' => true];
     }
 
-    $pdo = de_mirror_open_pdo();
-    if ($pdo === null) return ['ok' => false, 'error' => 'standby_pdo_unavailable'];
     $site = dh_sites()['stylistcrm'] ?? null;
     if (!$site) return ['ok' => false, 'error' => 'site_config_missing'];
+
+    $clusterRow = function_exists('de_mirror_fetch_cluster_row') ? de_mirror_fetch_cluster_row($site) : null;
+    $dir = function_exists('de_mirror_resolve_direction')
+        ? de_mirror_resolve_direction($clusterRow, $site)
+        : ['primary_sync_url' => dh_endpoint($site, 'pwa'), 'standby_sync_url' => dh_endpoint($site, 'pwa-ir2')];
+    $host1Url = (string) ($dir['primary_sync_url'] ?? '');
+    $host2Url = (string) ($dir['standby_sync_url'] ?? '');
+    if ($host1Url === '' || $host2Url === '') {
+        return ['ok' => false, 'error' => 'cluster_endpoints_missing'];
+    }
 
     $t0 = microtime(true);
 
     // 1. Full BASE TABLE inventory on both DBs (read-only; excludes temporary views)
     $tblSql = "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME";
-    $pTblRows = de_mirror_iran_query($site, $tblSql);
-    $sTblRows = $pdo->query($tblSql)->fetchAll(PDO::FETCH_ASSOC);
+    $pTblRows = de_mirror_iran_query($site, $tblSql, $host1Url);
+    $sTblRows = de_mirror_iran_query($site, $tblSql, $host2Url);
     $primaryTables = array_map(fn($r) => (string) $r['TABLE_NAME'], $pTblRows);
     $standbyTables = array_map(fn($r) => (string) $r['TABLE_NAME'], $sTblRows);
 
     // Determine common change_log seq cap so change_log hash comparison is deterministic
-    $pClMax = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log")[0]['m'] ?? 0);
-    $sClMax = (int) $pdo->query("SELECT COALESCE(MAX(seq), 0) FROM `change_log`")->fetchColumn();
+    $pClMax = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log", $host1Url)[0]['m'] ?? 0);
+    $sClMax = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log", $host2Url)[0]['m'] ?? 0);
     $commonSeq = min($pClMax, $sClMax);
 
-    // Filter specs to columns actually present on local DB
-    [$localCols] = de_mirror_introspect_schema($pdo);
+    // Introspect columns present on Host 2 remotely (read-only)
+    $colRows = de_mirror_iran_query(
+        $site,
+        "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()",
+        $host2Url
+    );
+    $localCols = [];
+    foreach ($colRows as $cr) {
+        $localCols[(string) ($cr['TABLE_NAME'] ?? '')][(string) ($cr['COLUMN_NAME'] ?? '')] = true;
+    }
+
     $primaryHashes = [];
     $standbyHashes = [];
     foreach (DB_PARITY_HASH_SPECS as $tbl => [$pk, $cols]) {
@@ -343,16 +360,15 @@ function db_parity_audit_run(bool $force = true): array {
         $validCols = array_values(array_filter($cols, fn($c) => isset($localCols[$tbl][$c])));
         if (!$validCols || !isset($localCols[$tbl][$pk])) continue;
         $sql = db_parity_table_hash_sql($tbl, $pk, $validCols, $tbl === 'change_log' ? $commonSeq : null);
-        $pr = de_mirror_iran_query($site, $sql)[0] ?? null;
-        $sr = $pdo->query($sql)->fetch(PDO::FETCH_ASSOC) ?: null;
+        $pr = de_mirror_iran_query($site, $sql, $host1Url)[0] ?? null;
+        $sr = de_mirror_iran_query($site, $sql, $host2Url)[0] ?? null;
         if (is_array($pr)) $primaryHashes[$tbl] = $pr;
         if (is_array($sr)) $standbyHashes[$tbl] = $sr;
     }
 
     $cmp = db_parity_compare($primaryTables, $standbyTables, $primaryHashes, $standbyHashes);
 
-    // Eliminate false-positive in-flight replication lag (e.g. 1 live row written to desk_log during the audit window):
-    // flush one immediate sync tick and re-hash ONLY the mismatched table(s) before declaring a mismatch.
+    // Eliminate false-positive in-flight replication lag: flush one immediate sync tick and re-hash ONLY mismatched table(s).
     if (
         empty($cmp['all_match'])
         && empty($cmp['only_in_primary'])
@@ -362,8 +378,8 @@ function db_parity_audit_run(bool $force = true): array {
     ) {
         try {
             de_mirror_sync_tick();
-            $pClMax2 = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log")[0]['m'] ?? 0);
-            $sClMax2 = (int) $pdo->query("SELECT COALESCE(MAX(seq), 0) FROM `change_log`")->fetchColumn();
+            $pClMax2 = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log", $host1Url)[0]['m'] ?? 0);
+            $sClMax2 = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log", $host2Url)[0]['m'] ?? 0);
             $commonSeq = min($pClMax2, $sClMax2);
             foreach ($cmp['mismatches'] as $m) {
                 $tbl = (string) ($m['table'] ?? '');
@@ -372,8 +388,8 @@ function db_parity_audit_run(bool $force = true): array {
                 $validCols = array_values(array_filter($cols, fn($c) => isset($localCols[$tbl][$c])));
                 if (!$validCols || !isset($localCols[$tbl][$pk])) continue;
                 $sql = db_parity_table_hash_sql($tbl, $pk, $validCols, $tbl === 'change_log' ? $commonSeq : null);
-                $pr = de_mirror_iran_query($site, $sql)[0] ?? null;
-                $sr = $pdo->query($sql)->fetch(PDO::FETCH_ASSOC) ?: null;
+                $pr = de_mirror_iran_query($site, $sql, $host1Url)[0] ?? null;
+                $sr = de_mirror_iran_query($site, $sql, $host2Url)[0] ?? null;
                 if (is_array($pr)) $primaryHashes[$tbl] = $pr;
                 if (is_array($sr)) $standbyHashes[$tbl] = $sr;
             }
