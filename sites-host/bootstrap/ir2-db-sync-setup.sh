@@ -27,7 +27,13 @@ fi
 # shellcheck disable=SC1090
 source "$CREDS_FILE"
 
-echo "[1/4] Writing config/database.local.php for pwa and hub..."
+echo "[0/4] Enabling X-Forwarded-Proto HTTPS=on in Apache vhosts (prevents .htaccess 301 loop behind ArvanCloud CDN)..."
+if [[ -f /etc/apache2/sites-available/stylist-3env.conf ]] && ! grep -q 'X-Forwarded-Proto' /etc/apache2/sites-available/stylist-3env.conf; then
+  sed -i 's|<VirtualHost \*:80>|<VirtualHost *:80>\n    SetEnvIf X-Forwarded-Proto "https" HTTPS=on|' /etc/apache2/sites-available/stylist-3env.conf
+  apache2ctl configtest && systemctl reload apache2
+fi
+
+echo "[1/4] Writing config/database.local.php and database.php loader for pwa and hub..."
 for env_dir in "${BASE_DIR}/pwa.stylistcrm.ir/public_html/config" "${BASE_DIR}/hub.stylistcrm.ir/public_html/config"; do
   mkdir -p "$env_dir"
   umask 027
@@ -44,6 +50,22 @@ return [
 PHP
   chown root:www-data "${env_dir}/database.local.php"
   chmod 640 "${env_dir}/database.local.php"
+  if [[ ! -f "${env_dir}/database.php" ]]; then
+    cat > "${env_dir}/database.php" <<'PHP'
+<?php
+$local = is_file(__DIR__ . '/database.local.php') ? include __DIR__ . '/database.local.php' : [];
+return [
+    'driver'   => $local['driver']   ?? 'mysql',
+    'host'     => $local['host']     ?? '127.0.0.1',
+    'port'     => $local['port']     ?? '3306',
+    'database' => $local['database'] ?? 'redliliu_main',
+    'username' => $local['username'] ?? '',
+    'password' => $local['password'] ?? '',
+];
+PHP
+    chown www-data:www-data "${env_dir}/database.php"
+    chmod 644 "${env_dir}/database.php"
+  fi
 done
 
 echo "[2/4] Pulling live gzipped dbdump from ${PRIMARY_SYNC_URL} and importing into ${DB_NAME}..."
