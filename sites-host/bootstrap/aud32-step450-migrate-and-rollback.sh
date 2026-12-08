@@ -70,12 +70,14 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 prepare_vhosts() {
-  echo "[1/4] Creating 3-environment directory layout under ${BASE_DIR}..."
-  mkdir -p "${BASE_DIR}/pwa/public_html" "${BASE_DIR}/hub/public_html" "${BASE_DIR}/help/public_html/public"
-  mkdir -p "${BASE_DIR}/pwa/public_html/deploy" "${BASE_DIR}/hub/public_html/deploy" "${BASE_DIR}/help/public_html/public/deploy"
+  echo "[1/4] Creating 3-environment sync.php-compatible layout under ${BASE_DIR}..."
+  local PWA_ROOT="${BASE_DIR}/pwa.stylistcrm.ir/public_html"
+  local HUB_ROOT="${BASE_DIR}/hub.stylistcrm.ir/public_html"
+  local HELP_ROOT="${BASE_DIR}/help.stylistcrm.ir/public_html/public"
+  mkdir -p "${PWA_ROOT}/deploy" "${HUB_ROOT}/deploy" "${HELP_ROOT}/deploy"
 
-  # Placeholder health endpoints only if index.php does not already exist (never overwrite live code)
-  for pair in "pwa:${BASE_DIR}/pwa/public_html" "hub:${BASE_DIR}/hub/public_html" "help:${BASE_DIR}/help/public_html/public"; do
+  # Placeholder health endpoints only if not already present (never overwrite live code)
+  for pair in "pwa:${PWA_ROOT}" "hub:${HUB_ROOT}" "help:${HELP_ROOT}"; do
     env_name="${pair%%:*}"
     doc_root="${pair#*:}"
     if [[ ! -f "${doc_root}/_migration_health.php" ]]; then
@@ -93,13 +95,13 @@ PHP
   done
   chown -R www-data:www-data "$BASE_DIR"
 
-  echo "[2/4] Writing Apache2 VirtualHosts for pwa, hub, and help..."
+  echo "[2/4] Writing Apache2 VirtualHosts for ap1/ad1/hp1.stylistcrm.ir..."
   cat > /etc/apache2/sites-available/stylist-3env.conf <<VHOST
 <VirtualHost *:80>
-    ServerName pwa.redlilium.ir
-    ServerAlias stage-pwa.hohe1.ir stage-ir.hohe1.ir
-    DocumentRoot ${BASE_DIR}/pwa/public_html
-    <Directory ${BASE_DIR}/pwa/public_html>
+    ServerName ap1.stylistcrm.ir
+    ServerAlias pwa.stylistcrm.ir pwa.redlilium.ir
+    DocumentRoot ${PWA_ROOT}
+    <Directory ${PWA_ROOT}>
         Options -Indexes +FollowSymLinks
         AllowOverride All
         Require all granted
@@ -109,10 +111,10 @@ PHP
 </VirtualHost>
 
 <VirtualHost *:80>
-    ServerName hub.redlilium.ir
-    ServerAlias stage-hub.hohe1.ir
-    DocumentRoot ${BASE_DIR}/hub/public_html
-    <Directory ${BASE_DIR}/hub/public_html>
+    ServerName ad1.stylistcrm.ir
+    ServerAlias hub.stylistcrm.ir hub.redlilium.ir
+    DocumentRoot ${HUB_ROOT}
+    <Directory ${HUB_ROOT}>
         Options -Indexes +FollowSymLinks
         AllowOverride All
         Require all granted
@@ -122,10 +124,10 @@ PHP
 </VirtualHost>
 
 <VirtualHost *:80>
-    ServerName help.redlilium.ir
-    ServerAlias stage-help.hohe1.ir
-    DocumentRoot ${BASE_DIR}/help/public_html/public
-    <Directory ${BASE_DIR}/help/public_html/public>
+    ServerName hp1.stylistcrm.ir
+    ServerAlias help.stylistcrm.ir help.redlilium.ir
+    DocumentRoot ${HELP_ROOT}
+    <Directory ${HELP_ROOT}>
         Options -Indexes +FollowSymLinks
         AllowOverride All
         Require all granted
@@ -163,28 +165,28 @@ SQL
 
   echo "[4/4] Creating PAUSED 1-min cron template (${CRON_FILE})..."
   cat > "$CRON_FILE" <<CRON
-# StylistCRM PWA 1-minute scheduler — PAUSED until live cutover (prevents double SMS!)
-# Uncomment during cutover via: bash aud32-step450-migrate-and-rollback.sh --enable-cron
-# * * * * * www-data /usr/bin/php8.2 ${BASE_DIR}/pwa/public_html/cli/cron.php >> /var/log/stylist-cron.log 2>&1
+# StylistCRM PWA 1-minute scheduler — PAUSED on standby host (prevents double SMS!)
+# Uncomment ONLY when promoting this host to Primary: bash aud32-step450-migrate-and-rollback.sh --enable-cron
+# * * * * * www-data /usr/bin/php8.2 ${PWA_ROOT}/cli/cron.php >> /var/log/stylist-cron.log 2>&1
 CRON
   chmod 644 "$CRON_FILE"
   echo "PREPARE_VHOSTS_OK"
 }
 
 run_dry_run() {
-  echo "[DRY-RUN] Verifying 3-env vhost routing, maintenance rollback drill, DB utf8mb4, and paused cron..."
+  echo "[DRY-RUN] Verifying ap1/ad1/hp1.stylistcrm.ir vhost routing, maintenance rollback drill, DB utf8mb4, and paused cron..."
   local R_PWA R_HUB R_HELP
-  R_PWA="$(curl -fsS -H 'Host: pwa.redlilium.ir' http://127.0.0.1/_migration_health.php)"
-  R_HUB="$(curl -fsS -H 'Host: hub.redlilium.ir' http://127.0.0.1/_migration_health.php)"
-  R_HELP="$(curl -fsS -H 'Host: help.redlilium.ir' http://127.0.0.1/_migration_health.php)"
+  R_PWA="$(curl -fsS -H 'Host: ap1.stylistcrm.ir' http://127.0.0.1/_migration_health.php)"
+  R_HUB="$(curl -fsS -H 'Host: ad1.stylistcrm.ir' http://127.0.0.1/_migration_health.php)"
+  R_HELP="$(curl -fsS -H 'Host: hp1.stylistcrm.ir' http://127.0.0.1/_migration_health.php)"
 
   # Maintenance freeze / rollback drill
-  local M_FILE="${BASE_DIR}/pwa/public_html/.maintenance"
+  local M_FILE="${BASE_DIR}/pwa.stylistcrm.ir/public_html/.maintenance"
   touch "$M_FILE"
   local CODE_FROZEN CODE_UNFROZEN
-  CODE_FROZEN="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: pwa.redlilium.ir' http://127.0.0.1/_migration_health.php)"
+  CODE_FROZEN="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: ap1.stylistcrm.ir' http://127.0.0.1/_migration_health.php)"
   rm -f "$M_FILE"
-  CODE_UNFROZEN="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: pwa.redlilium.ir' http://127.0.0.1/_migration_health.php)"
+  CODE_UNFROZEN="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: ap1.stylistcrm.ir' http://127.0.0.1/_migration_health.php)"
 
   # DB utf8mb4 & local user login check
   local DB_CHARSET="NONE"
