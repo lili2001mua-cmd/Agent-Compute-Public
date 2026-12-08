@@ -18,7 +18,11 @@ t_assert($snap['published_to_control'] === true, '1) Snapshot atomically publish
 t_assert(is_file($tmpCtrl . '/stylist-admin-state.json'), '2) stylist-admin-state.json exists on disk');
 $decoded = json_decode((string) file_get_contents($tmpCtrl . '/stylist-admin-state.json'), true);
 t_assert(($decoded['schema'] ?? '') === 'stylist-admin-v1', '3) Schema is stylist-admin-v1');
-t_assert(($decoded['apk_download']['version'] ?? '') === '2.4.0', '4) APK version 2.4.0 exposed');
+t_assert(
+    !empty($decoded['apk_download']['version'])
+    && isset($decoded['installables']['android'], $decoded['installables']['windows'], $decoded['installables']['ios']),
+    '4) Live 3-platform installables (android/windows/ios) & apk_download exposed'
+);
 
 // 2) Action validation guards
 $badAct = stylist_admin_execute_action(['id' => 'a1', 'action' => 'drop_database']);
@@ -147,6 +151,26 @@ t_assert(
     && ($normRep['sla_24h']['sla_pass_pct'] ?? 0) === 100
     && ($normRep['sla_24h']['alert_active'] ?? true) === false,
     '17) stylist_admin_normalize_replication reads embedded sla_24h, at, and sla_target_sec'
+);
+
+// 9) Live 3-platform installables fetcher (zero hardcoding / never stale)
+$mockEp = json_encode([
+    'updated_at' => '2026-12-08T09:00:00Z',
+    'android'    => ['version_name' => '2.4.9', 'version_code' => 2011, 'size_bytes' => 27262976, 'primary_apk' => 'https://stylistcrm.ir/download/Stylist.apk'],
+    'windows'    => ['version_name' => '2.4.7', 'size_bytes' => 13631488, 'primary_exe' => 'https://stylistcrm.ir/download/Stylist-Setup.exe'],
+]);
+$inst = stylist_admin_fetch_installables(
+    ['primary_pwa' => 'https://pwa.redlilium.ir', 'standby_pwa' => 'https://ap1.stylistcrm.ir'],
+    true,
+    fn(string $u, array $h = []) => [200, $mockEp, '']
+);
+t_assert(
+    ($inst['android']['version'] ?? '') === '2.4.9'
+    && ($inst['android']['build'] ?? '') === '2011'
+    && ($inst['windows']['version'] ?? '') === '2.4.7'
+    && ($inst['ios']['version'] ?? '') === '2.4.9'
+    && ($inst['android']['standby_url'] ?? '') === 'https://ap1.stylistcrm.ir/download/Stylist.apk',
+    '18) stylist_admin_fetch_installables dynamically splits Android, Windows & iOS from live manifest'
 );
 
 // cleanup

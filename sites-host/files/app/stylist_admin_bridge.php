@@ -287,6 +287,122 @@ function stylist_admin_normalize_replication(?array $syncState, ?array $slaFile 
 }
 
 /** Build and publish unified Stylist Admin snapshot to control.hohedoc.ir/var/stylist-admin-state.json. */
+/**
+ * Fetch live, zero-staleness installable metadata for all 3 Stylist platforms (Android, Windows, iOS).
+ * Reads live https://stylistcrm.ir/endpoints.json and cross-checks GitHub stylistcrm/app/pubspec.yaml
+ * (cached for 5 minutes) so versions and download links NEVER go stale.
+ */
+function stylist_admin_fetch_installables(array $hosts, bool $force = false, ?callable $httpFn = null): array {
+    $cachePath = function_exists('dh_var') ? dh_var('stylist-installables-cache.json') : '';
+    if (!$force && $cachePath !== '' && $httpFn === null) {
+        $cached = stylist_admin_read_json($cachePath, null);
+        if (is_array($cached) && (time() - (int) ($cached['fetched_at'] ?? 0)) < STYLIST_ADMIN_RELEASE_CACHE_SEC) {
+            return $cached;
+        }
+    }
+
+    $primaryPwa = rtrim((string) ($hosts['primary_pwa'] ?? ''), '/') ?: 'https://pwa.redlilium.ir';
+    $standbyPwa = rtrim((string) ($hosts['standby_pwa'] ?? ''), '/') ?: 'https://ap1.stylistcrm.ir';
+    $portalUrl  = 'https://stylistcrm.ir';
+
+    $fetcher = $httpFn ?? (function_exists('dh_http')
+        ? fn(string $u, array $hdrs = []) => dh_http('GET', $u, $hdrs, null, 15)
+        : null);
+
+    $epDoc = null;
+    $sources = [];
+    if ($fetcher !== null) {
+        try {
+            [$c, $raw] = $fetcher($portalUrl . '/endpoints.json', ['Accept: application/json']);
+            if ($c === 200 && is_string($raw)) {
+                $j = json_decode($raw, true);
+                if (is_array($j)) {
+                    $epDoc = $j;
+                    $sources[] = 'portal:endpoints.json';
+                }
+            }
+        } catch (Throwable $_) {}
+    }
+
+    // Cross-check app/pubspec.yaml from GitHub (always reflects the newest built Flutter version)
+    $pubVer = '';
+    $pubBuild = '';
+    if ($fetcher !== null && function_exists('dh_secret')) {
+        try {
+            $tok = (string) dh_secret('GITHUB_TOKEN');
+            if ($tok !== '') {
+                $hdrs = [
+                    'Authorization: Bearer ' . $tok,
+                    'Accept: application/vnd.github.raw+json',
+                    'User-Agent: sites-host-stylist-admin',
+                ];
+                [$gc, $graw] = $fetcher('https://api.github.com/repos/lili2001mua-cmd/stylistcrm/contents/app/pubspec.yaml?ref=main', $hdrs);
+                if ($gc === 200 && is_string($graw) && preg_match('/^version:\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\+([0-9]+))?/m', $graw, $m)) {
+                    $pubVer   = $m[1];
+                    $pubBuild = $m[2] ?? '';
+                    $sources[] = 'github:app/pubspec.yaml';
+                }
+            }
+        } catch (Throwable $_) {}
+    }
+
+    $epAnd = is_array($epDoc['android'] ?? null) ? $epDoc['android'] : [];
+    $epWin = is_array($epDoc['windows'] ?? null) ? $epDoc['windows'] : [];
+
+    $andVerEp = trim((string) ($epAnd['version_name'] ?? ''));
+    $andVer   = ($pubVer !== '' && ($andVerEp === '' || version_compare($pubVer, $andVerEp, '>'))) ? $pubVer : ($andVerEp !== '' ? $andVerEp : $pubVer);
+    $andBuild = !empty($epAnd['version_code']) ? (string) $epAnd['version_code'] : $pubBuild;
+    $andSizeMb = !empty($epAnd['size_bytes']) ? round(((int) $epAnd['size_bytes']) / 1048576, 1) : 0.0;
+
+    $winVerEp = trim((string) ($epWin['version_name'] ?? ''));
+    $winVer   = ($winVerEp !== '') ? $winVerEp : $andVer;
+    $winSizeMb = !empty($epWin['size_bytes']) ? round(((int) $epWin['size_bytes']) / 1048576, 1) : 0.0;
+
+    $iosVer = $andVer !== '' ? $andVer : $winVer;
+
+    $out = [
+        'fetched_at'     => time(),
+        'fetched_at_utc' => gmdate('c'),
+        'portal_updated' => (string) ($epDoc['updated_at'] ?? ''),
+        'source'         => $sources ? implode(' + ', $sources) : 'fallback',
+        'android'        => [
+            'label'       => 'اندروید',
+            'version'     => $andVer,
+            'build'       => $andBuild,
+            'size_mb'     => $andSizeMb,
+            'primary_url' => (string) ($epAnd['cafebazaar_url'] ?? 'https://cafebazaar.ir/app/ir.stylistcrm.app'),
+            'direct_url'  => (string) ($epAnd['primary_apk'] ?? ($portalUrl . '/download/Stylist.apk')),
+            'standby_url' => $standbyPwa . '/download/Stylist.apk',
+            'page_url'    => $portalUrl . '/android/',
+        ],
+        'windows'        => [
+            'label'       => 'ویندوز',
+            'version'     => $winVer,
+            'build'       => '',
+            'size_mb'     => $winSizeMb,
+            'primary_url' => (string) ($epWin['primary_exe'] ?? ($portalUrl . '/download/Stylist-Setup.exe')),
+            'direct_url'  => (string) ($epWin['primary_exe'] ?? ($portalUrl . '/download/Stylist-Setup.exe')),
+            'standby_url' => $standbyPwa . '/download/Stylist-Setup.exe',
+            'page_url'    => $portalUrl . '/windows/',
+        ],
+        'ios'            => [
+            'label'       => 'آیفون (iOS)',
+            'version'     => $iosVer,
+            'build'       => 'PWA',
+            'size_mb'     => 0.0,
+            'primary_url' => $portalUrl . '/ios/',
+            'direct_url'  => $portalUrl . '/ios/',
+            'standby_url' => $standbyPwa,
+            'page_url'    => $portalUrl . '/ios/',
+        ],
+    ];
+
+    if ($cachePath !== '' && $httpFn === null) {
+        stylist_admin_atomic_json($cachePath, $out);
+    }
+    return $out;
+}
+
 function stylist_admin_publish_snapshot(bool $forceReleases = false, ?string $controlVarOverride = null): array {
     $hosts = stylist_admin_hosts_info();
 
@@ -297,6 +413,7 @@ function stylist_admin_publish_snapshot(bool $forceReleases = false, ?string $co
     $parity    = function_exists('db_parity_state_path') ? stylist_admin_read_json(db_parity_state_path(), null) : null;
     $parity7   = function_exists('db_parity_7day_path') ? stylist_admin_read_json(db_parity_7day_path(), null) : null;
     $releases  = stylist_admin_fetch_releases($forceReleases);
+    $installables = stylist_admin_fetch_installables($hosts, $forceReleases);
 
     $snapshot = [
         'schema'         => 'stylist-admin-v1',
@@ -306,9 +423,10 @@ function stylist_admin_publish_snapshot(bool $forceReleases = false, ?string $co
         'replication'    => stylist_admin_normalize_replication($syncState, $sla24h),
         'db_parity'      => stylist_admin_normalize_db_parity($parity, $parity7),
         'releases'       => $releases,
+        'installables'   => $installables,
         'apk_download'   => [
-            'version'     => '2.4.0',
-            'build'       => '0.2.0+2',
+            'version'     => (string) ($installables['android']['version'] ?: '2.4.8'),
+            'build'       => (string) ($installables['android']['build'] ?? ''),
             'page_url'    => ($hosts['primary_pwa'] ?: 'https://pwa.redlilium.ir') . '/app',
             'standby_url' => ($hosts['standby_pwa'] ?: 'https://ap1.stylistcrm.ir') . '/app',
         ],
