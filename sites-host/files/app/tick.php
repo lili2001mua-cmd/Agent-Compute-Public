@@ -17,6 +17,7 @@ require_once __DIR__ . '/da_provision.php';
 require_once __DIR__ . '/de_mirror_sync.php';
 require_once __DIR__ . '/db_parity_audit.php';
 require_once __DIR__ . '/stylist_admin_bridge.php';
+require_once __DIR__ . '/cluster_switch_console.php';
 set_time_limit(0);
 if (in_array('--bg-mysites-inc', $argv ?? [], true)) {
     try { dh_mysites_incremental(); } catch (Throwable $e) { dh_state_set('mysites_inc_error', substr($e->getMessage(), 0, 200)); }
@@ -34,6 +35,7 @@ try {
     try { de_mirror_sync_tick(); dh_state_set('de_mirror_error', null); } catch (Throwable $e) { dh_state_set('de_mirror_error', substr($e->getMessage(), 0, 200)); }
     try { db_parity_audit_tick(); dh_state_set('db_parity_error', null); } catch (Throwable $e) { dh_state_set('db_parity_error', substr($e->getMessage(), 0, 200)); }
     try { stylist_admin_tick(); dh_state_set('stylist_admin_error', null); } catch (Throwable $e) { dh_state_set('stylist_admin_error', substr($e->getMessage(), 0, 200)); }
+    try { switch_console_ensure_parked_bridge(); } catch (Throwable $e) { /* non-fatal */ }
     try { dh_phone_backup(); } catch (Throwable $e) { dh_state_set('phone_backup_error', substr($e->getMessage(), 0, 200)); }
     try { dh_weekly_tg_backup(); } catch (Throwable $e) { dh_state_set('weekly_tg_backup_error', substr($e->getMessage(), 0, 200)); }   // weekly automatic DB backup to Telegram (BKP-01, zero AI)
     try { dh_iran_host_manifest_tick(); } catch (Throwable $e) { dh_state_set('iran_manifest_error', substr($e->getMessage(), 0, 200)); }   // incremental Iran-host manifest (BKP-04-03 / Step 182)

@@ -468,3 +468,39 @@ function switch_console_handle_request(array $req, ?array $server = null): array
 
     return [400, ['ok' => false, 'error' => 'unknown_action']];
 }
+
+/**
+ * Idempotently install thin switch.php + switch-api.php forwarders and a host-scoped .htaccess rule
+ * in sibling hohedoc.ir/public_html so parking switch.stylistcrm.ir on hohedoc.ir serves the console
+ * at https://switch.stylistcrm.ir/ without affecting hohedoc.ir itself.
+ */
+function switch_console_ensure_parked_bridge(): void {
+    $root = realpath(DH_ROOT) ?: DH_ROOT;
+    $pub = dirname($root) . '/hohedoc.ir/public_html';
+    if (!is_dir($pub) || !is_writable($pub)) {
+        return;
+    }
+    $files = [
+        'switch.php'     => "<?php\nrequire dirname(__DIR__, 2) . '/sites.hohedoc.ir/public_html/switch.php';\n",
+        'switch-api.php' => "<?php\nrequire dirname(__DIR__, 2) . '/sites.hohedoc.ir/public_html/switch-api.php';\n",
+    ];
+    foreach ($files as $name => $content) {
+        $dest = $pub . '/' . $name;
+        if (!is_file($dest) || @file_get_contents($dest) !== $content) {
+            @file_put_contents($dest, $content, LOCK_EX);
+        }
+    }
+    $htPath = $pub . '/.htaccess';
+    $marker = '# SWITCH_STYLISTCRM_BRIDGE_V1';
+    $cur = is_file($htPath) ? (string) @file_get_contents($htPath) : '';
+    if (strpos($cur, $marker) === false) {
+        $block = $marker . "\n"
+            . "<IfModule mod_rewrite.c>\n"
+            . "RewriteEngine On\n"
+            . "RewriteCond %{HTTP_HOST} ^switch\\.stylistcrm\\.ir$ [NC]\n"
+            . "RewriteRule ^$ /switch.php [L]\n"
+            . "</IfModule>\n"
+            . "# /SWITCH_STYLISTCRM_BRIDGE_V1\n\n";
+        @file_put_contents($htPath, $block . $cur, LOCK_EX);
+    }
+}
