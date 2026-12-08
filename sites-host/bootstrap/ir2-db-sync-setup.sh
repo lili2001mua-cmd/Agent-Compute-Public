@@ -140,26 +140,27 @@ $localMax = (int)$pdo->query('SELECT COALESCE(MAX(seq),0) FROM change_log')->fet
 $applied = 0;
 
 for ($page = 0; $page < 5; $page++) {
-    $rows = primary_query($primaryUrl, $secret, "SELECT seq, tbl, op, pk, payload, created_at FROM change_log WHERE seq > {$localMax} ORDER BY seq ASC LIMIT 200");
+    $rows = primary_query($primaryUrl, $secret, "SELECT seq, tx_id, table_name, pk_val, op, company_id, before_json, after_json, created_at FROM change_log WHERE seq > {$localMax} ORDER BY seq ASC LIMIT 200");
     if (!$rows) break;
     foreach ($rows as $r) {
         $seq = (int)$r['seq'];
-        $tbl = (string)$r['tbl'];
+        $tbl = (string)$r['table_name'];
         $op  = strtoupper((string)$r['op']);
-        if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', $tbl) || $tbl === 'change_log') {
+        if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', $tbl) || $tbl === 'change_log' || $op === 'DDL') {
             $localMax = $seq;
             continue;
         }
-        $payload = json_decode((string)($r['payload'] ?? ''), true);
-        if ($op === 'D' && is_array($payload) && $payload) {
-            $pkCol = array_key_exists('id', $payload) ? 'id' : array_key_first($payload);
+        $after  = json_decode((string)($r['after_json'] ?? ''), true);
+        $before = json_decode((string)($r['before_json'] ?? ''), true);
+        if ($op === 'D' && is_array($before) && $before) {
+            $pkCol = array_key_exists('id', $before) ? 'id' : array_key_first($before);
             if ($pkCol && preg_match('/^[A-Za-z0-9_]{1,64}$/', (string)$pkCol)) {
                 $st = $pdo->prepare("DELETE FROM `{$tbl}` WHERE `{$pkCol}` = ?");
-                $st->execute([$payload[$pkCol]]);
+                $st->execute([$before[$pkCol]]);
             }
-        } elseif (($op === 'I' || $op === 'U') && is_array($payload) && $payload) {
+        } elseif (($op === 'I' || $op === 'U') && is_array($after) && $after) {
             $cols = []; $phs = []; $vals = []; $upd = [];
-            foreach ($payload as $k => $v) {
+            foreach ($after as $k => $v) {
                 if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', (string)$k)) continue;
                 $cols[] = "`{$k}`";
                 $phs[]  = '?';
@@ -171,8 +172,8 @@ for ($page = 0; $page < 5; $page++) {
                 $pdo->prepare($sql)->execute($vals);
             }
         }
-        $pdo->prepare('INSERT IGNORE INTO change_log (seq, tbl, op, pk, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-            ->execute([$seq, $tbl, $op, (string)($r['pk'] ?? ''), (string)($r['payload'] ?? ''), (string)($r['created_at'] ?? date('Y-m-d H:i:s'))]);
+        $pdo->prepare('INSERT IGNORE INTO change_log (seq, tx_id, table_name, pk_val, op, company_id, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$seq, (string)($r['tx_id'] ?? ''), $tbl, (string)($r['pk_val'] ?? ''), $op, $r['company_id'], $r['before_json'], $r['after_json'], (string)($r['created_at'] ?? date('Y-m-d H:i:s'))]);
         $localMax = $seq;
         $applied++;
     }
