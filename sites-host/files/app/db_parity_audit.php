@@ -68,7 +68,7 @@ function db_parity_status_snapshot(): array {
     ];
 }
 
-/** Build safe read-only SELECT query for COUNT(*), MAX(pk), and order-independent BIT_XOR(CRC32(...)) hash. */
+/** Build safe read-only SELECT query for COUNT(*), MAX(pk), and order-independent BIT_XOR+SUM CRC32 hash (immune to GF(2) even-row cancellation). */
 function db_parity_table_hash_sql(string $table, string $pk, array $cols, ?int $maxSeqCap = null): string {
     $exprs = array_map(fn($c) => "COALESCE(`$c`, '')", $cols);
     $concat = "CONCAT_WS('|', " . implode(', ', $exprs) . ")";
@@ -76,7 +76,7 @@ function db_parity_table_hash_sql(string $table, string $pk, array $cols, ?int $
         ? (" WHERE `seq` <= " . (int) $maxSeqCap)
         : '';
     return "SELECT COUNT(*) AS cnt, COALESCE(MAX(`$pk`), 0) AS max_pk, "
-         . "COALESCE(BIT_XOR(CRC32($concat)), 0) AS content_hash FROM `$table`$where";
+         . "CONCAT(COALESCE(BIT_XOR(CRC32($concat)), 0), ':', COALESCE(SUM(CRC32($concat)), 0)) AS content_hash FROM `$table`$where";
 }
 
 /** Pure comparison of business table inventory + deep per-table count & content-hash results (unit-testable). */

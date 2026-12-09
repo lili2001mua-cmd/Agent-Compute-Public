@@ -10,9 +10,9 @@ function ok(bool $cond, string $label): void {
     else { $fail++; echo "FAIL: $label\n"; }
 }
 
-// 1. SQL builder uses order-independent BIT_XOR(CRC32(...)) and caps change_log at commonSeq
+// 1. SQL builder uses order-independent BIT_XOR+SUM CRC32 (no GF(2) even-row cancellation) and caps change_log at commonSeq
 $sqlF = db_parity_table_hash_sql('factor', 'id', ['id', 'company_id', 'status']);
-ok(str_contains($sqlF, 'BIT_XOR(CRC32(CONCAT_WS') && !str_contains($sqlF, 'WHERE'), 'factor hash SQL built cleanly');
+ok(str_contains($sqlF, 'BIT_XOR(CRC32(CONCAT_WS') && str_contains($sqlF, 'SUM(CRC32(CONCAT_WS') && !str_contains($sqlF, 'WHERE'), 'factor hash SQL includes both BIT_XOR and SUM CRC32');
 $sqlCl = db_parity_table_hash_sql('change_log', 'seq', ['seq', 'op'], 34500);
 ok(str_contains($sqlCl, 'WHERE `seq` <= 34500'), 'change_log hash SQL caps at commonSeq');
 
