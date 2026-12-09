@@ -23,10 +23,11 @@ const DOOR_RUN_MAX  = 512 * 1024;        // 512 KiB cap for direct HTTP GET (`ru
 const DOOR_VALID_ACTIONS = [
     'ping' => 1, 'snapshot' => 1, 'manifest' => 1, 'query' => 1, 'run' => 1,
     'deploy' => 1, 'delete' => 1, 'migrate' => 1, 'portal_sync' => 1, 'vault_seed' => 1,
+    'bazaar_status' => 1, 'bazaar_publish' => 1,
     'da_status' => 1, 'da_job' => 1, 'da_result' => 1,
     'de_sync_status' => 1, 'mirror_hash_parity' => 1, 'db_parity_status' => 1, 'code_parity_status' => 1,
 ];
-const DOOR_WRITE_ACTIONS = ['deploy' => 1, 'delete' => 1, 'migrate' => 1, 'da_job' => 1, 'portal_sync' => 1, 'vault_seed' => 1];
+const DOOR_WRITE_ACTIONS = ['deploy' => 1, 'delete' => 1, 'migrate' => 1, 'da_job' => 1, 'portal_sync' => 1, 'vault_seed' => 1, 'bazaar_publish' => 1];
 
 function door_be64(int $n): string {
     return pack('J', $n);
@@ -184,6 +185,18 @@ function door_dispatch(array $req, string $id): array {
         require_once __DIR__ . '/stylist_admin_bridge.php';
         [$c, $r] = stylist_vault_seed_files(is_array($req['files'] ?? null) ? $req['files'] : []);
         door_log("$id actor=$actor vault_seed code=$c ok=" . (!empty($r['ok']) ? '1' : '0'));
+        return [$c, $r];
+    }
+    if ($action === 'bazaar_status') {
+        require_once __DIR__ . '/bazaar_publish.php';
+        [$c, $r] = bazaar_status_snapshot();
+        door_log("$id actor=$actor bazaar_status code=$c ok=" . (!empty($r['ok']) ? '1' : '0'));
+        return [$c, $r];
+    }
+    if ($action === 'bazaar_publish') {
+        require_once __DIR__ . '/bazaar_publish.php';
+        [$c, $r] = bazaar_publish_release($req);
+        door_log("$id actor=$actor bazaar_publish code=$c ok=" . (!empty($r['ok']) ? '1' : '0') . ' dry=' . (!empty($req['dry_run']) ? '1' : '0'));
         return [$c, $r];
     }
 
