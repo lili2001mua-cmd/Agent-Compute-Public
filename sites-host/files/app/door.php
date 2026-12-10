@@ -131,6 +131,27 @@ function door_path_ok(string $env, string $rp): bool {
     return true;
 }
 
+/** Block migrations targeting the standby DB of stylistcrm unless allow_standby=true is explicitly passed. */
+function door_standby_migrate_block_reason(string $siteName, string $env, array $req): ?string {
+    if ($siteName !== 'stylistcrm' || !empty($req['allow_standby'])) {
+        return null;
+    }
+    if (!function_exists('de_mirror_status_snapshot')) {
+        return null;
+    }
+    $snap = de_mirror_status_snapshot();
+    $sync = is_array($snap['sync'] ?? null) ? $snap['sync'] : [];
+    $active = (string) ($sync['active_primary'] ?? '');
+    if ($active === 'standby' && in_array($env, ['pwa', 'hub', 'help'], true)) {
+        return "env '$env' is STANDBY while active_primary='standby' (ArvanCloud {$env}-ir2 is active). Target '{$env}-ir2' instead, or pass allow_standby=true for explicit recovery with @change_log_suppress=1.";
+    }
+    if ($active === 'primary' && in_array($env, ['pwa-ir2', 'hub-ir2', 'help-ir2'], true)) {
+        $base = preg_replace('/-ir2$/', '', $env);
+        return "env '$env' is STANDBY while active_primary='primary' (NetAfraz {$base} is active). Target '{$base}' instead, or pass allow_standby=true for explicit recovery with @change_log_suppress=1.";
+    }
+    return null;
+}
+
 /** Execute one validated, decrypted request against the site's sync.php (or env HTTP host for `run`). */
 function door_dispatch(array $req, string $id): array {
     $siteName = (string) ($req['site'] ?? 'stylistcrm');
@@ -312,6 +333,11 @@ function door_dispatch(array $req, string $id): array {
         $mig = (string) ($req['file'] ?? '');
         if (!preg_match('#^migrations/[A-Za-z0-9_\-.]+\.php$#', $mig) || strpos($mig, '..') !== false) {
             return [400, ['ok' => false, 'error' => 'bad migration path']];
+        }
+        $blockReason = door_standby_migrate_block_reason($siteName, $env, $req);
+        if ($blockReason !== null) {
+            door_log("$id actor=$actor $siteName/$env migrate BLOCKED file=$mig reason=standby_migrate_blocked");
+            return [409, ['ok' => false, 'error' => 'standby_migrate_blocked', 'detail' => $blockReason]];
         }
         [$code, $j, $err] = dh_post($site, $env, ['action' => 'migrate', 'ref' => 'main', 'file' => $mig, 'files' => []]);
         door_log("$id actor=$actor $siteName/$env migrate file=$mig http=$code ok=" . (!empty($j['ok']) ? '1' : '0'));

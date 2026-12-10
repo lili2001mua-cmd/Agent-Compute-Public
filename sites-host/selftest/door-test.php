@@ -88,6 +88,30 @@ $check('sealed manifest succeeds', $cMan === 200 && ($rMan['ok'] ?? false) === t
 [$cSec3] = $call(['site' => 'stylistcrm', 'env' => 'pwa', 'action' => 'snapshot', 'files' => ['pwa/public_html/deploy/sync.php']]);
 $check('secret and deploy/ paths refused (403)', $cSec1 === 403 && $cSec2 === 403 && $cSec3 === 403);
 
+// 6b. Standby migration guard (server-side, applies to all AI agents)
+$syncStateFile = de_mirror_state_path();
+@file_put_contents($syncStateFile, json_encode(['ready' => true, 'ok' => true, 'active_primary' => 'standby', 'direction' => 'standby_to_primary']));
+[$cStbBlock, $rStbBlock] = $call([
+    'site' => 'stylistcrm', 'env' => 'pwa', 'action' => 'migrate', 'actor' => 'claude',
+    'approval_quote' => 'تأیید مهاجرت', 'file' => 'migrations/test_standby_guard.php',
+]);
+$check('standby migrate on pwa blocked when active_primary=standby (409)', $cStbBlock === 409 && ($rStbBlock['error'] ?? '') === 'standby_migrate_blocked');
+
+[$cStbAllow, $rStbAllow] = $call([
+    'site' => 'stylistcrm', 'env' => 'pwa', 'action' => 'migrate', 'actor' => 'gemini',
+    'approval_quote' => 'تأیید بازیابی', 'file' => 'migrations/test_standby_guard.php', 'allow_standby' => true,
+]);
+$check('standby migrate allowed when allow_standby=true (200)', $cStbAllow === 200 && ($rStbAllow['ok'] ?? false) === true);
+
+@file_put_contents($syncStateFile, json_encode(['ready' => true, 'ok' => true, 'active_primary' => 'primary', 'direction' => 'primary_to_standby']));
+[$cActOk, $rActOk] = $call([
+    'site' => 'stylistcrm', 'env' => 'pwa', 'action' => 'migrate', 'actor' => 'claude',
+    'approval_quote' => 'تأیید مهاجرت', 'file' => 'migrations/test_standby_guard.php',
+]);
+$check('active primary migrate on pwa succeeds when active_primary=primary (200)', $cActOk === 200 && ($rActOk['ok'] ?? false) === true);
+$check('standby guard blocks pwa-ir2 when active_primary=primary', door_standby_migrate_block_reason('stylistcrm', 'pwa-ir2', []) !== null);
+@unlink($syncStateFile);
+
 // 7. Rate limit closes door after 20 bad attempts
 for ($i = 0; $i < 20; $i++) door_handle('POST', '{"bad":1}');
 [$cRate] = door_handle('POST', '{"bad":1}');
