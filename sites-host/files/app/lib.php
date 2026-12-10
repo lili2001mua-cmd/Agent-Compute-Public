@@ -62,9 +62,21 @@ function dh_state(): array {
 }
 
 function dh_state_set(string $k, $v): void {
-    $s = dh_state();
-    $s[$k] = $v;
-    file_put_contents(dh_var('state.json'), json_encode($s, JSON_UNESCAPED_SLASHES), LOCK_EX);
+    $lk = @fopen(dh_var('state.lock'), 'c');
+    if ($lk) @flock($lk, LOCK_EX);
+    try {
+        $s = dh_state();
+        $s[$k] = $v;
+        $path = dh_var('state.json');
+        $tmp  = $path . '.tmp.' . getmypid();
+        if (@file_put_contents($tmp, json_encode($s, JSON_UNESCAPED_SLASHES), LOCK_EX) !== false) {
+            @rename($tmp, $path);
+        } else {
+            @file_put_contents($path, json_encode($s, JSON_UNESCAPED_SLASHES), LOCK_EX);
+        }
+    } finally {
+        if ($lk) { @flock($lk, LOCK_UN); @fclose($lk); }
+    }
 }
 
 function dh_http(string $method, string $url, array $headers = [], ?string $body = null, int $timeout = 60): array {

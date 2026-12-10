@@ -96,5 +96,23 @@ $crossMonthResume = mys_inc_resume_chain([], $mergedShards, 'pwa', 'redliliu_mai
 if (!$crossMonthResume['resumed_from_index'] || $crossMonthResume['last_seq'] !== 25 || $crossMonthResume['last_sha256'] !== 'sh2') { fwrite(STDERR, "cross-month shard resume\n"); exit(1); }
 $evMerged = mys_monthly_drill_evaluate($mergedShards, 25, $nowDrill);
 if (!$evMerged['ok'] || $evMerged['chain_breaks'] !== 0 || $evMerged['seq_gaps'] !== 0) { fwrite(STDERR, "cross-month drill\n"); exit(1); }
+// آزمونِ تک‌نویسنده با پس‌افتِ خودکار (sites.hohedoc.ir اصلی · sites.hohe1.ir پشتیبانِ آماده) و مانورِ تفکیک‌شده بر اساسِ key_id
+if (!mys_is_primary_writer('sites.hohedoc.ir') || mys_is_primary_writer('sites.hohe1.ir')) { fwrite(STDERR, "primary host check\n"); exit(1); }
+$freshStandby = mys_standby_inspect_index($goodIdx, 'db-inc', 'pwa', 'redliliu_main', $nowDrill, MYS_FAILOVER_INC_STALE_SEC);
+if ($freshStandby['takeover'] !== false) { fwrite(STDERR, "standby must skip when primary fresh\n"); exit(1); }
+$staleStandby = mys_standby_inspect_index($goodIdx, 'db-inc', 'pwa', 'redliliu_main', $nowDrill + 700, MYS_FAILOVER_INC_STALE_SEC);
+if ($staleStandby['takeover'] !== true) { fwrite(STDERR, "standby must takeover when primary stale\n"); exit(1); }
+$dualIdx = [
+    ['kind' => 'db', 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', $nowDrill - 86400), 'md5_verified' => true],
+    ['kind' => 'db-inc', 'env' => 'pwa', 'key_id' => 'k1', 'seq_from' => 1, 'seq_to' => 10, 'row_count' => 10, 'size' => 1000, 'prev_sha256' => 'GENESIS', 'sha256_enc' => 'a1', 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', $nowDrill - 900), 'md5_verified' => true],
+    ['kind' => 'db-inc', 'env' => 'pwa', 'key_id' => 'k2', 'seq_from' => 5, 'seq_to' => 10, 'row_count' => 6,  'size' => 800,  'prev_sha256' => 'GENESIS', 'sha256_enc' => 'b1', 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', $nowDrill - 850), 'md5_verified' => true],
+    ['kind' => 'db-inc', 'env' => 'pwa', 'key_id' => 'k1', 'seq_from' => 11, 'seq_to' => 20, 'row_count' => 10, 'size' => 1000, 'prev_sha256' => 'a1', 'sha256_enc' => 'a2', 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', $nowDrill - 300), 'md5_verified' => true],
+    ['kind' => 'db-inc', 'env' => 'pwa', 'key_id' => 'k2', 'seq_from' => 11, 'seq_to' => 20, 'row_count' => 10, 'size' => 1000, 'prev_sha256' => 'b1', 'sha256_enc' => 'b2', 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', $nowDrill - 280), 'md5_verified' => true],
+];
+$evDual = mys_monthly_drill_evaluate($dualIdx, 20, $nowDrill);
+if (!$evDual['ok'] || $evDual['chain_breaks'] !== 0 || $evDual['seq_gaps'] !== 0 || $evDual['seq_overlaps'] < 1 || $evDual['writer_keys'] !== 2) { fwrite(STDERR, "dual-key drill ok\n"); exit(1); }
+$dualBroken = $dualIdx; $dualBroken[4]['prev_sha256'] = 'TAMPERED';
+$evDualBroken = mys_monthly_drill_evaluate($dualBroken, 20, $nowDrill);
+if ($evDualBroken['ok'] || $evDualBroken['chain_breaks'] !== 1) { fwrite(STDERR, "dual-key broken hash not caught\n"); exit(1); }
 echo "ok\n";
 

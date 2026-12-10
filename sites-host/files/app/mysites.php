@@ -14,6 +14,57 @@ const MYS_DB_ENVS = ['stylistcrm' => ['pwa']];
 const MYS_CHUNK = 1048576;
 const MYS_UP_CHUNK = 8 * 1048576;
 const MYS_KEEP = ['daily' => 7, 'weekly' => 4, 'monthly' => 12];
+const MYS_PRIMARY_HOST = 'sites.hohedoc.ir';
+const MYS_FAILOVER_INC_STALE_SEC  = 1200;   // ۲۰ دقیقه: اگر هاستِ اصلی بیش از ۲۰ دقیقه بکاپِ افزایشی نزده باشد، هاستِ پشتیبان وارد عمل می‌شود
+const MYS_FAILOVER_FULL_STALE_SEC = 21600;  // ۶ ساعت: تاخیرِ مجازِ هاستِ اصلی برای بکاپِ کامل پیش از ورودِ هاستِ پشتیبان
+
+/** نامِ دایرکتوریِ هاستِ جاری (مثلِ sites.hohedoc.ir یا sites.hohe1.ir). */
+function mys_self_host(?string $root = null): string {
+    $envHost = trim((string) getenv('MYS_SELF_HOST'));
+    if ($envHost !== '') return strtolower($envHost);
+    $r = $root !== null ? $root : (defined('DH_ROOT') ? DH_ROOT : '');
+    if ($r === '') return '';
+    return strtolower(basename((string) (realpath($r) ?: $r)));
+}
+
+/** آیا این هاست نویسندهٔ اصلیِ بکاپِ گوگل‌درایو است؟ (هاست‌های غیرِ اصلی در حالتِ پشتیبانِ آماده می‌مانند). */
+function mys_is_primary_writer(?string $selfHost = null): bool {
+    $role = strtolower(trim((string) getenv('MYS_WRITER_ROLE')));
+    if ($role === 'primary') return true;
+    if ($role === 'standby') return false;
+    $h = $selfHost !== null ? strtolower(trim($selfHost)) : mys_self_host();
+    if ($h === '' || strpos($h, 'sites.') !== 0) return true;   // محیطِ تستِ محلی
+    return $h === MYS_PRIMARY_HOST;
+}
+
+/**
+ * تصمیمِ پس‌افتِ هاستِ پشتیبان از روی فهرستِ شاخصِ درایو:
+ * اگر نویسندهٔ اصلی در بازهٔ $staleSec بکاپِ تازه ثبت کرده باشد، takeover = false برمی‌گرداند.
+ */
+function mys_standby_inspect_index(array $indexFiles, string $kind, string $env, string $dbId, int $nowUtc, int $staleSec): array {
+    $latest = null;
+    $latestTs = 0;
+    foreach ($indexFiles as $f) {
+        if (!is_array($f) || ($f['kind'] ?? '') !== $kind) continue;
+        if ($kind === 'db-inc') {
+            $fDb = (string) ($f['db_id'] ?? '');
+            if ($fDb !== '' && $dbId !== '' && $fDb !== $dbId) continue;
+            if ($fDb === '' && ($f['env'] ?? '') !== $env) continue;
+        } else {
+            if (($f['env'] ?? '') !== $env) continue;
+        }
+        $ts = strtotime((string) ($f['taken_at'] ?? '')) ?: 0;
+        if ($ts > $latestTs) {
+            $latestTs = $ts;
+            $latest = $f;
+        }
+    }
+    if ($latest === null || $latestTs <= 0) {
+        return ['takeover' => true, 'age_sec' => null, 'latest' => null];
+    }
+    $age = max(0, $nowUtc - $latestTs);
+    return ['takeover' => $age >= $staleSec, 'age_sec' => $age, 'latest' => $latest];
+}
 
 function mys_pubkey(): array {
     $parent = dirname(realpath(DH_ROOT) ?: DH_ROOT);
@@ -229,6 +280,8 @@ function dh_mysites_daily(): void {
     $now = time();
     $teh = $now + 12600;                                      // Asia/Tehran, UTC+3:30
     if ((int) gmdate('G', $teh) < 3) return;                  // after 03:00 Tehran
+    $isPrimary = mys_is_primary_writer();
+    if (!$isPrimary && (int) gmdate('G', $teh) < 9) return;   // هاستِ پشتیبان ۶ ساعت پس از موعد (۰۹:۰۰ تهران) فرصت به هاستِ اصلی می‌دهد
     $day = gmdate('Y-m-d', $teh);
     $st = dh_state()['mysites'] ?? [];
     $stInc = dh_state()['mysites_inc'] ?? [];
@@ -236,13 +289,31 @@ function dh_mysites_daily(): void {
     foreach (MYS_DB_ENVS as $name => $envs) {
         $site = dh_sites()[$name] ?? null;
         if (!$site) continue;
+        $standbyIdx = null;
         foreach ($envs as $env) {
             $k = "$name/$env";
             $prev = $st[$k] ?? [];
             $prevInc = $stInc[$k] ?? [];
             if (!mys_full_due($prev, $prevInc, $now, $teh)) { $out[$k] = $prev; continue; }
             if (($prev['day'] ?? '') === $day && (($prev['tries'] ?? 0) >= 6 || $now - strtotime($prev['utc'] ?? '') < 1800)) { $out[$k] = $prev; continue; }   // a failed day retries every 30 min, up to 6 times
-            try { $out[$k] = ['day' => $day, 'ok' => true, 'utc' => gmdate('c'), 'mode' => MYS_FULL_MODE] + mys_backup_db($name, $site, $env); }
+            if (!$isPrimary) {
+                try {
+                    if ($standbyIdx === null) $standbyIdx = mys_load_merged_index_files(MYS_SITE_FOLDERS[$name], 1, 30);
+                    $staleLimit = MYS_FULL_MODE === 'weekly' ? (7 * 86400 + MYS_FAILOVER_FULL_STALE_SEC) : (86400 + MYS_FAILOVER_FULL_STALE_SEC);
+                    $insp = mys_standby_inspect_index($standbyIdx, 'db', $env, '', $now, $staleLimit);
+                    if (!$insp['takeover']) {
+                        $out[$k] = ['day' => $day, 'ok' => true, 'utc' => gmdate('c'), 'mode' => MYS_FULL_MODE,
+                                    'standby' => true, 'skipped' => 'primary_active', 'primary_age_s' => $insp['age_sec']];
+                        continue;
+                    }
+                } catch (Throwable $e) {
+                    $out[$k] = ['day' => $day, 'ok' => false, 'utc' => gmdate('c'), 'standby' => true,
+                                'tries' => (($prev['day'] ?? '') === $day ? ($prev['tries'] ?? 0) : 0) + 1,
+                                'error' => 'standby-check: ' . substr($e->getMessage(), 0, 180)];
+                    continue;
+                }
+            }
+            try { $out[$k] = ['day' => $day, 'ok' => true, 'utc' => gmdate('c'), 'mode' => MYS_FULL_MODE, 'standby_takeover' => !$isPrimary] + mys_backup_db($name, $site, $env); }
             catch (Throwable $e) { $out[$k] = ['day' => $day, 'ok' => false, 'utc' => gmdate('c'), 'tries' => (($prev['day'] ?? '') === $day ? ($prev['tries'] ?? 0) : 0) + 1,
                                                 'error' => substr($e->getMessage(), 0, 200)]; }
             dh_log("mysites $k " . ($out[$k]['ok'] ? 'ok' : 'FAIL ' . $out[$k]['error']));
@@ -350,11 +421,31 @@ function mys_inc_query(array $site, string $env, string $sql): array {
 function mys_backup_incremental(string $name, array $site, string $env, array $prev): array {
     mys_assert_domain_endpoint($site, $env);
     $dbId = mys_logical_db($name, $site, $env);
+    $isPrimary = mys_is_primary_writer();
     $idxFiles = [];
-    if ((int) ($prev['last_seq'] ?? 0) <= 0) {
-        $idxFiles = mys_load_merged_index_files(MYS_SITE_FOLDERS[$name], 3, MYS_INC_HTTP_TIMEOUT);
+    if (!$isPrimary) {
+        // هاستِ پشتیبان فقط وقتی وارد عمل می‌شود که نویسندهٔ اصلی بیش از ۲۰ دقیقه بستهٔ تازه ننوشته باشد
+        $idxFiles = mys_load_merged_index_files(MYS_SITE_FOLDERS[$name], 2, MYS_INC_HTTP_TIMEOUT);
+        $insp = mys_standby_inspect_index($idxFiles, 'db-inc', $env, $dbId, time(), MYS_FAILOVER_INC_STALE_SEC);
+        $chain = mys_inc_resume_chain([], $idxFiles, $env, $dbId);
+        if (!$insp['takeover']) {
+            return [
+                'env'           => $env,
+                'db_id'         => $dbId,
+                'last_seq'      => $chain['last_seq'],
+                'last_sha256'   => $chain['last_sha256'],
+                'rows'          => 0,
+                'standby'       => true,
+                'skipped'       => 'primary_active',
+                'primary_age_s' => $insp['age_sec'],
+            ];
+        }
+    } else {
+        if ((int) ($prev['last_seq'] ?? 0) <= 0) {
+            $idxFiles = mys_load_merged_index_files(MYS_SITE_FOLDERS[$name], 3, MYS_INC_HTTP_TIMEOUT);
+        }
+        $chain = mys_inc_resume_chain($prev, $idxFiles, $env, $dbId);
     }
-    $chain    = mys_inc_resume_chain($prev, $idxFiles, $env, $dbId);
     $afterSeq = $chain['last_seq'];
     $prevSha  = $chain['last_sha256'];
 
@@ -526,32 +617,75 @@ function mys_monthly_drill_evaluate(array $indexFiles, int $liveMaxSeq, int $now
     $fulls = array_values(array_filter($indexFiles, fn($f) => ($f['kind'] ?? '') === 'db'));
     $incs  = array_values(array_filter($indexFiles, fn($f) => ($f['kind'] ?? '') === 'db-inc'));
     usort($fulls, fn($a, $b) => strcmp((string) ($a['taken_at'] ?? ''), (string) ($b['taken_at'] ?? '')));
-    usort($incs,  fn($a, $b) => ((int) ($a['seq_from'] ?? 0)) <=> ((int) ($b['seq_from'] ?? 0)));
+    usort($incs,  function ($a, $b) {
+        $c = ((int) ($a['seq_from'] ?? 0)) <=> ((int) ($b['seq_from'] ?? 0));
+        if ($c !== 0) return $c;
+        $c = ((int) ($a['seq_to'] ?? 0)) <=> ((int) ($b['seq_to'] ?? 0));
+        return $c !== 0 ? $c : strcmp((string) ($a['taken_at'] ?? ''), (string) ($b['taken_at'] ?? ''));
+    });
 
     $lastFull = $fulls ? $fulls[count($fulls) - 1] : null;
-    $lastInc  = $incs  ? $incs[count($incs) - 1]   : null;
+    $lastInc  = null;
+    foreach ($incs as $row) {
+        if ($lastInc === null || strcmp((string) ($row['taken_at'] ?? ''), (string) ($lastInc['taken_at'] ?? '')) >= 0) {
+            $lastInc = $row;
+        }
+    }
 
     $fullAgeH = $lastFull ? round(($nowUtc - (strtotime((string) ($lastFull['taken_at'] ?? '')) ?: 0)) / 3600, 1) : null;
     $incAgeH  = $lastInc  ? round(($nowUtc - (strtotime((string) ($lastInc['taken_at'] ?? '')) ?: 0)) / 3600, 1)  : null;
 
-    $chainBreaks = 0;
-    $seqGaps     = 0;
-    $unverified  = 0;
+    $chainBreaks   = 0;
+    $seqGaps       = 0;
+    $seqOverlaps   = 0;
+    $unverified    = 0;
     $totalIncBytes = 0;
     $totalIncRows  = 0;
-    for ($i = 0; $i < count($incs); $i++) {
-        $cur = $incs[$i];
+    $byKey         = [];
+    $shaToSeqTo    = [];
+    $maxSeqCovered = 0;
+
+    foreach ($incs as $cur) {
         $totalIncBytes += (int) ($cur['size'] ?? 0);
         $totalIncRows  += (int) ($cur['row_count'] ?? 0);
         if (empty($cur['md5_verified'])) $unverified++;
-        if ($i > 0) {
-            $prev = $incs[$i - 1];
-            if (($cur['prev_sha256'] ?? '') !== ($prev['sha256_enc'] ?? '')) $chainBreaks++;
-            if ((int) ($cur['seq_from'] ?? 0) !== ((int) ($prev['seq_to'] ?? 0) + 1)) $seqGaps++;
+        $kid = (string) ($cur['key_id'] ?? '');
+        $byKey[$kid][] = $cur;
+        $sha = (string) ($cur['sha256_enc'] ?? '');
+        if ($sha !== '') $shaToSeqTo[$sha] = (int) ($cur['seq_to'] ?? 0);
+        $st = (int) ($cur['seq_to'] ?? 0);
+        if ($st > $maxSeqCovered) $maxSeqCovered = $st;
+    }
+
+    // سنجشِ پیوستگیِ هش به تفکیکِ هر نویسنده (key_id)؛ با پذیرشِ تحویلِ سالمِ failover از روی sha256_encِ نویسندهٔ دیگر
+    foreach ($byKey as $group) {
+        for ($i = 1; $i < count($group); $i++) {
+            $cur  = $group[$i];
+            $prev = $group[$i - 1];
+            $pSha = (string) ($cur['prev_sha256'] ?? '');
+            if ($pSha === (string) ($prev['sha256_enc'] ?? '')) continue;
+            $sf = (int) ($cur['seq_from'] ?? 0);
+            if ($pSha !== '' && isset($shaToSeqTo[$pSha]) && $sf === ($shaToSeqTo[$pSha] + 1)) continue;
+            $chainBreaks++;
         }
     }
 
-    $lastIncSeq = $lastInc ? (int) ($lastInc['seq_to'] ?? 0) : 0;
+    // سنجشِ پوششِ ترتیبیِ seq روی اجتماعِ همهٔ بازه‌ها (شکافِ واقعی یعنی seq گم‌شده؛ هم‌پوشانیِ تاریخی جدا شمرده می‌شود)
+    if ($incs) {
+        $coveredMax = (int) ($incs[0]['seq_to'] ?? 0);
+        for ($i = 1; $i < count($incs); $i++) {
+            $sf = (int) ($incs[$i]['seq_from'] ?? 0);
+            $st = (int) ($incs[$i]['seq_to'] ?? 0);
+            if ($sf > ($coveredMax + 1)) {
+                $seqGaps++;
+            } elseif ($sf <= $coveredMax) {
+                $seqOverlaps++;
+            }
+            if ($st > $coveredMax) $coveredMax = $st;
+        }
+    }
+
+    $lastIncSeq = $maxSeqCovered;
     $seqLag     = max(0, $liveMaxSeq - $lastIncSeq);
 
     $alerts = [];
@@ -568,6 +702,7 @@ function mys_monthly_drill_evaluate(array $indexFiles, int $liveMaxSeq, int $now
         'verdict'         => count($alerts) === 0 ? 'سالم' : 'نیاز به بررسی',
         'full_count'      => count($fulls),
         'inc_count'       => count($incs),
+        'writer_keys'     => count($byKey),
         'total_inc_rows'  => $totalIncRows,
         'total_inc_bytes' => $totalIncBytes,
         'last_full_age_h' => $fullAgeH,
@@ -577,12 +712,14 @@ function mys_monthly_drill_evaluate(array $indexFiles, int $liveMaxSeq, int $now
         'seq_lag'         => $seqLag,
         'chain_breaks'    => $chainBreaks,
         'seq_gaps'        => $seqGaps,
+        'seq_overlaps'    => $seqOverlaps,
         'unverified'      => $unverified,
         'alerts'          => $alerts,
     ];
 }
 
 function dh_mysites_monthly_drill(): void {
+    if (!mys_is_primary_writer()) return;                                        // فقط نویسندهٔ اصلی گزارشِ مانورِ ماهانه را ثبت می‌کند
     $now = time();
     $teh = $now + 12600;
     if ((int) gmdate('j', $teh) !== 1 || (int) gmdate('G', $teh) < 4) return;   // روزِ اولِ هر ماه پس از ۰۴:۰۰ تهران
