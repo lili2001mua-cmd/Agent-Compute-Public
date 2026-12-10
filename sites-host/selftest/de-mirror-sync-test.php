@@ -82,6 +82,10 @@ $l2 = de_mirror_compute_lag(32335, 32332, '2026-11-25 15:30:45', '2026-11-25 15:
 ok($l2['seq_gap'] === 3 && $l2['lag_seconds'] === 45 && $l2['sla_ok'] === true, 'lag=45s passes 120s SLA');
 $l3 = de_mirror_compute_lag(32400, 32332, '2026-11-25 15:35:00', '2026-11-25 15:30:00');
 ok($l3['seq_gap'] === 68 && $l3['lag_seconds'] === 300 && $l3['sla_ok'] === false, 'lag=300s breaches 120s SLA');
+$l4 = de_mirror_compute_lag(162596, 162595, '2026-12-10 18:40:06', '2026-12-10 15:25:18', '2026-12-10 18:40:03');
+ok($l4['seq_gap'] === 1 && $l4['lag_seconds'] === 3 && $l4['sla_ok'] === true, 'idle gap of 11688s does not cause false breach when oldest unapplied row is 3s old');
+$l5 = de_mirror_compute_lag(162605, 162595, '2026-12-10 18:45:00', '2026-12-10 15:25:18', '2026-12-10 18:42:00');
+ok($l5['seq_gap'] === 10 && $l5['lag_seconds'] === 180 && $l5['sla_ok'] === false, 'real 180s oldest unapplied row still breaches 120s SLA');
 
 // 9. Parity comparison: exact match vs mismatch
 $irRows = [];

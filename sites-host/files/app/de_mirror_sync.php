@@ -183,15 +183,18 @@ function de_mirror_apply_row(PDO $pdo, array $row, array $tableCols, array $tabl
     return $plan;
 }
 
-/** Compute replication lag in seconds given Iran & Germany head metadata (pure helper, unit-testable). */
-function de_mirror_compute_lag(int $iranMaxSeq, int $deMaxSeq, ?string $iranDbNow, ?string $deMaxAt): array {
+/** Compute replication lag in seconds given source & replica head metadata (pure helper, unit-testable).
+ *  When $oldestUnappliedAt (created_at of the first unapplied change_log row on the source) is provided,
+ *  lag is measured from that row instead of the replica's last applied row, avoiding false spikes after idle periods. */
+function de_mirror_compute_lag(int $iranMaxSeq, int $deMaxSeq, ?string $iranDbNow, ?string $deMaxAt, ?string $oldestUnappliedAt = null): array {
     $gap = max(0, $iranMaxSeq - $deMaxSeq);
     if ($gap === 0) {
         return ['seq_gap' => 0, 'lag_seconds' => 0, 'sla_ok' => true];
     }
     $nowTs = $iranDbNow ? strtotime($iranDbNow) : false;
-    $deTs  = $deMaxAt ? strtotime($deMaxAt) : false;
-    $lag = ($nowTs !== false && $deTs !== false) ? max(0, $nowTs - $deTs) : null;
+    $refAt = ($oldestUnappliedAt !== null && $oldestUnappliedAt !== '') ? $oldestUnappliedAt : $deMaxAt;
+    $refTs = $refAt ? strtotime($refAt) : false;
+    $lag = ($nowTs !== false && $refTs !== false) ? max(0, $nowTs - $refTs) : null;
     $slaOk = ($lag !== null && $lag <= DE_MIRROR_SLA_LAG_SEC);
     return ['seq_gap' => $gap, 'lag_seconds' => $lag, 'sla_ok' => $slaOk];
 }
@@ -483,11 +486,26 @@ function de_mirror_sync_tick(): void {
 
     $iranMaxSeq = (int) ($h1Head['max_seq'] ?? 0);
     $deMaxSeq   = (int) ($h2Head['max_seq'] ?? 0);
-    if ($dir['active_primary'] === 'standby') {
-        $lagInfo = de_mirror_compute_lag($deMaxSeq, $iranMaxSeq, $h2Head['db_now'] ?? null, $h1Head['max_at'] ?? null);
-    } else {
-        $lagInfo = de_mirror_compute_lag($iranMaxSeq, $deMaxSeq, $h1Head['db_now'] ?? null, $h2Head['max_at'] ?? null);
+    $srcMaxSeq  = ($dir['active_primary'] === 'standby') ? $deMaxSeq : $iranMaxSeq;
+    $repMaxSeq  = ($dir['active_primary'] === 'standby') ? $iranMaxSeq : $deMaxSeq;
+    $srcDbNow   = ($dir['active_primary'] === 'standby') ? ($h2Head['db_now'] ?? null) : ($h1Head['db_now'] ?? null);
+    $repMaxAt   = ($dir['active_primary'] === 'standby') ? ($h1Head['max_at'] ?? null) : ($h2Head['max_at'] ?? null);
+    $oldestUnappliedAt = null;
+    if ($srcMaxSeq > $repMaxSeq) {
+        try {
+            $uRow = de_mirror_iran_query(
+                $site,
+                "SELECT created_at AS oldest_at FROM change_log WHERE seq > " . (int) $repMaxSeq . " ORDER BY seq ASC LIMIT 1",
+                $sourceUrl
+            )[0] ?? null;
+            if (is_array($uRow) && !empty($uRow['oldest_at'])) {
+                $oldestUnappliedAt = (string) $uRow['oldest_at'];
+            }
+        } catch (Throwable $e) {
+            $oldestUnappliedAt = null;
+        }
     }
+    $lagInfo = de_mirror_compute_lag($srcMaxSeq, $repMaxSeq, $srcDbNow, $repMaxAt, $oldestUnappliedAt);
 
     // 3. Periodic core-table parity audit (every 5 minutes or first run) between Host 1 and Host 2
     $prevParity = @json_decode((string) @file_get_contents(de_mirror_parity_path()), true);
