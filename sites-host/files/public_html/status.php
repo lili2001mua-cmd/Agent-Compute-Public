@@ -23,8 +23,10 @@ echo json_encode([
     'waiting_for_approval' => $st['waiting_for_approval'] ?? [],
     'jobs' => $st['jobs'] ?? (object) [],
     'editbus' => $st['editbus'] ?? (object) [],
-    'mysites' => $st['mysites'] ?? (object) [],          // daily encrypted DB backup to My-Sites (app/mysites.php)
+    'mysites' => $st['mysites'] ?? (object) [],          // daily/weekly encrypted DB backup to My-Sites (app/mysites.php)
     'mysites_error' => $st['mysites_error'] ?? null,
+    'mysites_inc' => $st['mysites_inc'] ?? (object) [],  // 5-minute incremental DB backup to My-Sites (app/mysites.php)
+    'mysites_inc_error' => $st['mysites_inc_error'] ?? null,
     'de_mirror_error' => $st['de_mirror_error'] ?? null,
     'db_parity_error' => $st['db_parity_error'] ?? null,
     'stylist_admin_error' => $st['stylist_admin_error'] ?? null,

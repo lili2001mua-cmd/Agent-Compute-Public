@@ -1,5 +1,5 @@
 {
-  "version": "20261210102858",
+  "version": "20261210103544",
   "files": {
     "app/bazaar_publish.php": "1c0fa6bf6d63b3e98693d016652f3c842297572065e1bdd1c1553d1bb062495f",
     "app/branches.php": "1485a102188e83165111d1d23ce79a2fced2cc6fed0dd7719b31107262f74f1e",
@@ -25,7 +25,7 @@
     "public_html/get.php": "e9dea2684f69be84e616a1668dfb36f519a6043a71b014de441b7a588007c750",
     "public_html/index.php": "e249b2bce5c51b3a33bc5ef369377e3c713e9685afdae048971934f20663091a",
     "public_html/iran-backup.php": "64e3f9ae66545256107c3f180e06f96633edd706bf6b165421276a3076bd925c",
-    "public_html/status.php": "c92dfba9c1a983ea82b68416995563a1863557cfe53533408d629dc8672a536f",
+    "public_html/status.php": "6de91a93b6381004e79d8e53aa920112b3939a4cbe11f40b2523945f07372c5f",
     "public_html/switch-api.php": "a3d8d7dad8cf06f94d5635e8548e9e0f4f19c773e8f4b1a3e4cf8ca8106d77a2",
     "public_html/switch.html": "6620726f8b4135276d376da12c109ea2f597ba9bb99a0c78ff0fa25de1eb08e5",
     "public_html/switch.php": "e93b071cd1fbd22f958c51b0e7e98f505d891d313aee58a0416df3a3c4479add"

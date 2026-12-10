@@ -112,10 +112,63 @@ if ($op === 'trainer-board' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     out(200, ['ok' => true, 'state' => $st, 'board' => $b, 'fire' => is_array($fire) ? $fire : (object) [], 'button' => btn_public()]);
 }
 
+function ctl_drive_db_backup_status(): ?array {
+    $root = (string) (realpath(CTL_ROOT) ?: CTL_ROOT);
+    $parent = dirname($root);
+    $base = basename($root);
+    $cands = [];
+    if (preg_match('/^control\.(.+)$/', $base, $m)) {
+        $cands[] = $parent . '/sites.' . $m[1] . '/var/state.json';
+    }
+    $cands[] = $parent . '/sites.hohedoc.ir/var/state.json';
+    $cands[] = $parent . '/sites.hohe1.ir/var/state.json';
+    $st = null;
+    foreach (array_values(array_unique($cands)) as $p) {
+        if (!@is_file($p)) continue;
+        $j = @json_decode((string) @file_get_contents($p), true);
+        if (is_array($j) && (!empty($j['mysites_inc']) || !empty($j['mysites']))) {
+            $st = $j;
+            break;
+        }
+    }
+    if (!is_array($st)) return null;
+    $now = time();
+    $norm = function (?array $row, ?string $topErr) use ($now): ?array {
+        if (!is_array($row) || !$row) return $topErr ? ['ok' => false, 'error' => $topErr] : null;
+        $ts = !empty($row['utc']) ? (strtotime((string) $row['utc']) ?: 0) : 0;
+        return [
+            'ok'       => !empty($row['ok']),
+            'utc'      => (string) ($row['utc'] ?? ''),
+            'at'       => $ts,
+            'age_s'    => $ts > 0 ? max(0, $now - $ts) : null,
+            'day'      => (string) ($row['day'] ?? ''),
+            'mode'     => (string) ($row['mode'] ?? ''),
+            'last_seq' => isset($row['last_seq']) ? (int) $row['last_seq'] : null,
+            'rows'     => isset($row['rows']) ? (int) $row['rows'] : null,
+            'bytes'    => isset($row['bytes']) ? (int) $row['bytes'] : null,
+            'tables'   => isset($row['tables']) ? (int) $row['tables'] : null,
+            'skipped'  => (string) ($row['skipped'] ?? ''),
+            'standby'  => !empty($row['standby']),
+            'error'    => (string) ($row['error'] ?? ($topErr ?? '')),
+        ];
+    };
+    $incRow  = is_array($st['mysites_inc']['stylistcrm/pwa'] ?? null) ? $st['mysites_inc']['stylistcrm/pwa'] : null;
+    $fullRow = is_array($st['mysites']['stylistcrm/pwa'] ?? null) ? $st['mysites']['stylistcrm/pwa'] : null;
+    return [
+        'inc'  => $norm($incRow, is_string($st['mysites_inc_error'] ?? null) ? $st['mysites_inc_error'] : null),
+        'full' => $norm($fullRow, is_string($st['mysites_error'] ?? null) ? $st['mysites_error'] : null),
+    ];
+}
+
 if ($op === 'backup-status' && $_SERVER['REQUEST_METHOD'] === 'GET') {
-    // written by the sites.hohedoc.ir cron (app/phone-backup.php) into our var/
+    // written by the sites.hohedoc.ir cron (app/phone-backup.php) into our var/ + My-Sites Drive backup state
     $pending = count(glob(ctl_var('backup-req') . '/*.json') ?: []);
-    out(200, ['ok' => true, 'pending' => $pending, 'last' => ctl_json_read('backup-state.json', null)]);
+    out(200, [
+        'ok'      => true,
+        'pending' => $pending,
+        'last'    => ctl_json_read('backup-state.json', null),
+        'drive'   => ctl_drive_db_backup_status(),
+    ]);
 }
 
 if ($op === 'stylist-admin-status' && $_SERVER['REQUEST_METHOD'] === 'GET') {
@@ -128,7 +181,11 @@ if ($op === 'stylist-admin-status' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         'db_parity'       => ctl_json_read('db-parity-state.json', null),
         'db_parity_7day'  => ctl_json_read('db-parity-7day.json', null),
         'code_parity'     => ctl_json_read('code-parity-state.json', null),
-        'backup'          => ['pending' => $pendingBackup, 'last' => ctl_json_read('backup-state.json', null)],
+        'backup'          => [
+            'pending' => $pendingBackup,
+            'last'    => ctl_json_read('backup-state.json', null),
+            'drive'   => ctl_drive_db_backup_status(),
+        ],
         'last_action'     => ctl_json_read('stylist-admin-last-action.json', null),
         'pending_actions' => $pendingActions,
     ]);
