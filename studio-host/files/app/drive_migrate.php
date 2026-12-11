@@ -157,6 +157,42 @@ function drive_migrate_step(int $budget): void {
     dm_save($s);
 }
 
+const DM_MIRROR_POLICY = 'drive-mirror-policy.json';
+
+/** Configure or read permanent continuous Drive mirror policy (e.g. SORKH -> MOH every 6h). */
+function job_drive_mirror_policy(array $a): array {
+    $path = studio_var(DM_MIRROR_POLICY);
+    $cur = @json_decode((string) @file_get_contents($path), true);
+    if (!is_array($cur)) $cur = ['enabled' => false, 'source' => '', 'target' => '', 'interval_sec' => 21600];
+    if (!empty($a['source']) || !empty($a['target']) || isset($a['enabled']) || isset($a['interval_sec'])) {
+        if (!empty($a['source'])) $cur['source'] = da_name((string) $a['source']);
+        if (!empty($a['target'])) $cur['target'] = da_name((string) $a['target']);
+        if (isset($a['enabled'])) $cur['enabled'] = in_array(strtolower((string) $a['enabled']), ['1', 'true', 'yes', 'on'], true);
+        if (isset($a['interval_sec'])) $cur['interval_sec'] = max(1800, min(86400, (int) $a['interval_sec']));
+        $cur['updated'] = gmdate('c');
+        da_write($path, $cur);
+        studio_log('drive-mirror', 'policy updated: ' . json_encode($cur));
+    }
+    return ['policy' => $cur, 'migrate' => dm_summary(dm_load())];
+}
+
+/** Called by tick.php: automatically triggers incremental server-side mirror sync on schedule. */
+function drive_mirror_cron(): void {
+    $pol = @json_decode((string) @file_get_contents(studio_var(DM_MIRROR_POLICY)), true);
+    if (!is_array($pol) || empty($pol['enabled']) || empty($pol['source']) || empty($pol['target'])) return;
+    $def = drive_default();
+    if (!$def || strtoupper((string) ($def['account'] ?? '')) !== strtoupper((string) $pol['source'])) return;
+    $target = da_name((string) $pol['target']);
+    $s = dm_load();
+    if (($s['stage'] ?? '') === 'copying') return;
+    $interval = max(1800, (int) ($pol['interval_sec'] ?? 21600));
+    if (($s['stage'] ?? '') === 'done' && strtoupper((string) ($s['account'] ?? '')) === $target) {
+        $fin = strtotime((string) ($s['finished'] ?? '')) ?: 0;
+        if ($fin > 0 && (time() - $fin) < $interval) return;
+        job_drive_migrate_start(['account' => $target, 'sync' => '1']);
+    }
+}
+
 // The web-client JSON (client id + secret) also lives in the destination account, so a lost host can be rebuilt.
 function job_drive_vault_save(array $a): array {
     $acc = da_name((string) ($a['account'] ?? ''));
