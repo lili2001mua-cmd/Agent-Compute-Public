@@ -1,5 +1,5 @@
 {
-  "version": "20261210194109",
+  "version": "20261211044606",
   "files": {
     "app/ai-routing.php": "ab10eb5e042186fc81f67b31507ae9b126f873956da2e0f5677a60e89692f94b",
     "app/ai-vault.php": "1007ae7e6f0379e3f8ff2e9885425536fa0d7b7687f85a401657a295511ae3c2",
@@ -17,7 +17,7 @@
     "app/reports.php": "b2be6da1ee9fa7737b25c92ce39768fed2254433eb8542c91cde12069ea20508",
     "app/runner-auth.php": "73061cfc9d4cebc60b8daa06018c8b9c2cacd5ae93d8c644481f5f6d2adb8b10",
     "app/sessions.php": "eb4868486955dc6ab34255cae582a6f13047654435fec96be29412a26e50799f",
-    "app/sizes.php": "19cb2c42bc801e6f4994a46bd7eb80c71ebfdf984b642dc73fdae026e41cd34b",
+    "app/sizes.php": "51d738544e23abab724b5c4c2b8d246d8c0dc07be9cf75008315c54c329de7a4",
     "app/tick.php": "2dfbe07e3b6679f2732ed53a36fb2a6d2ccfcb0e235d1d95eab7ec0f58653f51",
     "app/toggle.php": "dfcdb8a12a8a67041a22b9ab4f6da08a145adf6e40ce5f9f04e57441b4cf9983",
     "app/vault-sync.php": "c3b1428185e234e42e0cbd937c144edbd29811e778bba9f800c597ff83b4fbbd",

@@ -417,12 +417,27 @@ function sizes_tick(): void {
         $s['drives'] = sz_merge($s['drives'] ?? [], sz_drive_accounts($inv), 'account');
         $s['telegram'] = sz_telegram($inv);
         $s['external_services'] = is_array($inv['external_services'] ?? null) ? $inv['external_services'] : [];
+        $invOwner = trim((string) ($inv['github']['owner'] ?? ''));
+        $resolvedOwner = ($invOwner === '' || strtolower($invOwner) === 'auto') ? ctl_gh_owner() : $invOwner;
+        $ghTotal = 0;
+        foreach ($s['repos'] as $rr) {
+            if (isset($rr['bytes']) && is_numeric($rr['bytes'])) $ghTotal += (int) $rr['bytes'];
+        }
+        $ghBkp = ctl_json_read('gh-backup-state.json', []);
+        $s['github_total_bytes'] = $ghTotal;
+        $s['github_backup'] = is_array($ghBkp) && !empty($ghBkp) ? [
+            'state'       => (string) ($ghBkp['state'] ?? 'idle'),
+            'repos_count' => (int) ($ghBkp['repos_count'] ?? 0),
+            'total_bytes' => (int) ($ghBkp['total_bytes'] ?? 0),
+            'updated_at'  => (int) ($ghBkp['updated_at'] ?? 0),
+            'artifact'    => (string) ($ghBkp['artifact'] ?? ''),
+        ] : null;
         $s['inventory_meta'] = [
             'schema'         => (string) ($inv['_schema'] ?? 'holding-memories-inventory/v1'),
             'updated_jalali' => (string) ($inv['updated_jalali'] ?? ''),
             'max_age_days'   => (int) ($inv['max_age_days'] ?? 30),
             'lock'           => (string) ($inv['_lock'] ?? 'holding-memories-inventory-stays-fresh-and-complete'),
-            'github_owner'   => (string) ($inv['github']['owner'] ?? sz_owner()),
+            'github_owner'   => $resolvedOwner,
         ];
         $s['fast_at'] = $now;
         $s['schema_v'] = SZ_SCHEMA_V;
