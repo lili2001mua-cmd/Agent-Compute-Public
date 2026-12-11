@@ -84,6 +84,25 @@ $sb = ops_routing_standby_check('/tmp', fn() => [502, '']);
 ok(($sb['standby'] ?? true) === false && ($sb['takeover_reason'] ?? '') === 'primary_http_502',
     'secondary takes over when primary returns HTTP 502');
 
+// ── 3. routine standby covers runs Bridge 1 packed for want of a key ─────────────────
+$prim = ['recent_runs' => [
+    'disciplined-log-update-daily-20261211-0600' => ['state' => 'pack', 'why' => 'کلیدِ acct-claude-main در گاوصندوقِ هاست ناقص است'],
+    'commercialization-scan-20261211-0700' => ['state' => 'pack', 'why' => 'هیچ کلیدِ سالمی برای این روتین نیست'],
+    'nightly-pool-20261211-0307' => ['state' => 'done'],
+    'routine-selftest-20261211-0913' => ['state' => 'fired'],
+    'invariants-every-other-day-20261211-2117' => ['state' => 'pack', 'why' => 'شلیک هنوز روشن نشده'],
+]];
+ok(r_standby_covers($prim, 'disciplined-log-update-daily-20261211-0600') === true,
+    'standby covers a run primary packed for an incomplete key');
+ok(r_standby_covers($prim, 'commercialization-scan-20261211-0700') === true,
+    'standby covers a run primary packed for no healthy key');
+ok(r_standby_covers($prim, 'nightly-pool-20261211-0307') === false && r_standby_covers($prim, 'routine-selftest-20261211-0913') === false,
+    'standby never re-fires a run primary fired or finished (no double fire)');
+ok(r_standby_covers($prim, 'invariants-every-other-day-20261211-2117') === false,
+    'standby ignores a pack that is not about a key');
+ok(r_standby_covers($prim, 'skill-freshness-monthly-20261204-0047') === false && r_standby_covers([], 'x') === false,
+    'standby waits when primary has not reached the run or status is unreadable');
+
 if ($fail > 0) {
     fwrite(STDERR, "❌ {$fail} test(s) failed ({$pass} passed)\n");
     exit(1);

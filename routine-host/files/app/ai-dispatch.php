@@ -22,6 +22,18 @@ function rt_ai_is_rate_limited(int $httpCode): bool {
     return $httpCode === 429;
 }
 
+/**
+ * Bridge 2 in standby covers one run only when Bridge 1 already gave up on that same run for want of a key
+ * (state "pack" with a key reason in its status.php recent_runs). Bridge 1 never fired it, so firing here
+ * cannot double-fire; any other state, or a run Bridge 1 has not reached yet, stays with Bridge 1.
+ * Known flaw: bridge-role-change-leaves-routine-keys-behind (1405-09-20).
+ */
+function r_standby_covers(array $primaryStatus, string $runId): bool {
+    $r = $primaryStatus['recent_runs'][$runId] ?? null;
+    if (!is_array($r) || ($r['state'] ?? '') !== 'pack') return false;
+    return str_contains((string) ($r['why'] ?? ''), 'کلید');
+}
+
 /** Pure resolver: given process_key, executors table, and catalog, return active account row or null. */
 function rt_ai_resolve_process(string $processKey, array $executors, array $catalog): ?array {
     $row = $executors['processes'][$processKey] ?? null;

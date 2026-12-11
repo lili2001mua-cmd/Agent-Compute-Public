@@ -156,7 +156,7 @@ function r_done_on_main(array $job, string $runId): string {
 }
 
 // ── the tick ─────────────────────────────────────────────────────────────────────────────────────────
-function r_clock_tick(): void {
+function r_clock_tick(?callable $only = null): void {
     $now = time();
     $jobs = r_jobs()['jobs'] ?? [];
     $runs = r_read_json('runs.json');
@@ -172,6 +172,7 @@ function r_clock_tick(): void {
         if (!$slot) continue;
         $runId = r_run_id($job['id'], $slot);
         if (isset($runs[$runId])) continue;                        // one run per slot, ever
+        if ($only !== null && !$only($job, $runId)) continue;      // standby: only runs Bridge 1 gave up on
         if (($job['mode'] ?? 'shadow') === 'shadow') {
             $runs[$runId] = ['job' => $job['id'], 'slot' => $slot, 'state' => 'shadow'];
             continue;                                              // recorded only: the old trigger still runs it
@@ -196,6 +197,7 @@ function r_clock_tick(): void {
             $res = ['state' => 'pack', 'why' => $res['why']];
         }
         if ($res['state'] === 'pack') r_pack($job, $runId, $res['why']);
+        if ($only !== null) r_notify("🔁 پلِ ۱ کلیدِ «{$job['id']}» را نداشت؛ پلِ ۲ پوشاندش: " . ($res['state'] ?? '?') . " ({$runId}).");
         $runs[$runId] = array_merge(['job' => $job['id'], 'slot' => $slot], $res);
     }
 

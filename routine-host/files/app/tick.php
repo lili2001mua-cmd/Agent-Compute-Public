@@ -34,6 +34,10 @@ if (!$__isPrimary) {
         $__standby['primary'] = 'routine.hohe1.ir';
         $__standby['primary_tick_age_s'] = $pAge;
         r_write_json('standby.json', $__standby);
+        // Standby still covers the runs Bridge 1 packed for want of a key (it never fired them, so no double fire).
+        require_once __DIR__ . '/ai-dispatch.php';
+        try { r_clock_tick(fn(array $job, string $runId): bool => r_standby_covers($pj, $runId)); }
+        catch (Throwable $e) { r_log('standby-cover ' . substr($e->getMessage(), 0, 200)); }
         flock($lock, LOCK_UN);
         exit;
     }
