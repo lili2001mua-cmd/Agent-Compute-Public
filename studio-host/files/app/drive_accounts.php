@@ -158,3 +158,124 @@ function job_drive_seed(array $a): array {
     studio_log('drive-accounts', "seeded $acc");
     return ['account' => $acc, 'root' => $root, 'token_ok' => strlen(drive_token(true)) > 20];
 }
+
+// Receive Drive OAuth bundle from the peer bridge (authenticated door only; never prints or logs secrets).
+function job_drive_peer_receive(array $a): array {
+    $b = @json_decode((string) ($a['bundle_json'] ?? ''), true);
+    if (!is_array($b)) throw new RuntimeException('invalid bundle_json');
+    if (isset($b['client']) && is_array($b['client'])) {
+        $c = $b['client'];
+        if (empty($c['id']) || empty($c['secret'])) throw new RuntimeException('invalid client in bundle');
+        da_write(studio_var('drive-web-client.json'), [
+            'id' => (string) $c['id'],
+            'secret' => (string) $c['secret'],
+            'saved' => (string) ($c['saved'] ?? gmdate('c')),
+        ]);
+    }
+    $dir = studio_var('drive-accounts');
+    if (!is_dir($dir)) mkdir($dir, 0700, true);
+    @chmod($dir, 0700);
+    $verified = [];
+    foreach ((array) ($b['accounts'] ?? []) as $rawName => $accData) {
+        if (!is_array($accData) || empty($accData['refresh_token'])) continue;
+        $acc = da_name((string) $rawName);
+        da_write($dir . '/' . $acc . '.json', [
+            'refresh_token' => (string) $accData['refresh_token'],
+            'email' => (string) ($accData['email'] ?? ''),
+            'connected' => (string) ($accData['connected'] ?? gmdate('c')),
+        ]);
+        $ok = false;
+        $err = '';
+        try { $ok = strlen(da_token($acc)) > 20; } catch (Throwable $e) { $err = substr($e->getMessage(), 0, 120); }
+        $verified[$acc] = ['email' => (string) ($accData['email'] ?? ''), 'token_ok' => $ok] + ($err !== '' ? ['error' => $err] : []);
+    }
+    if (empty($verified)) throw new RuntimeException('no valid accounts in bundle');
+    if (isset($b['default']) && is_array($b['default'])) {
+        $def = $b['default'];
+        $acc = da_name((string) ($def['account'] ?? ''));
+        $root = trim((string) ($def['root'] ?? ''));
+        if (!preg_match('/^[A-Za-z0-9_-]{10,80}$/', $root)) throw new RuntimeException('invalid default root');
+        da_write(studio_var('drive-default.json'), [
+            'account' => $acc,
+            'root' => $root,
+            'set' => (string) ($def['set'] ?? gmdate('c')),
+        ]);
+    }
+    $writtenPolicy = null;
+    if (isset($b['mirror_policy']) && is_array($b['mirror_policy'])) {
+        $mp = $b['mirror_policy'];
+        $writtenPolicy = [
+            'enabled' => !empty($mp['enabled']),
+            'source' => da_name((string) ($mp['source'] ?? 'SORKH')),
+            'target' => da_name((string) ($mp['target'] ?? 'MOH')),
+            'interval_sec' => max(3600, min(86400, (int) ($mp['interval_sec'] ?? 21600))),
+            'updated' => gmdate('c'),
+        ];
+        da_write(studio_var('drive-mirror-policy.json'), $writtenPolicy);
+    }
+    $defNow = drive_default();
+    studio_log('drive-accounts', 'peer-receive accounts=' . implode(',', array_keys($verified)) . ' default=' . ($defNow['account'] ?? 'none'));
+    return [
+        'host' => da_base(),
+        'accounts' => $verified,
+        'default' => $defNow,
+        'mirror_policy' => $writtenPolicy,
+    ];
+}
+
+// Push local Drive accounts + default + standby mirror policy to the peer bridge over HTTPS (no secrets returned/logged).
+function job_drive_peer_push(array $a): array {
+    $self = da_base();
+    $defaultPeer = ($self === 'https://studio.hohe1.ir') ? 'https://studio.hohedoc.ir' : 'https://studio.hohe1.ir';
+    $peer = rtrim(trim((string) ($a['peer'] ?? $defaultPeer)), '/');
+    if (!in_array($peer, ['https://studio.hohe1.ir', 'https://studio.hohedoc.ir'], true) || $peer === $self) {
+        throw new RuntimeException('peer must be the other studio bridge');
+    }
+    $namesRaw = trim((string) ($a['accounts'] ?? 'SORKH,MOH'));
+    $names = array_values(array_filter(array_map('trim', explode(',', $namesRaw))));
+    if (!$names) throw new RuntimeException('no accounts specified');
+    $client = da_client();
+    if (!$client) throw new RuntimeException('local web client not saved');
+    $accounts = [];
+    foreach ($names as $n) {
+        $acc = da_name($n);
+        $d = @json_decode((string) @file_get_contents(studio_var('drive-accounts') . '/' . $acc . '.json'), true);
+        if (!is_array($d) || empty($d['refresh_token'])) throw new RuntimeException("local account $acc missing");
+        $accounts[$acc] = $d;
+    }
+    $def = drive_default();
+    if (!$def) throw new RuntimeException('local default Drive not set');
+    $bundle = ['client' => $client, 'accounts' => $accounts, 'default' => $def];
+    $mp = @json_decode((string) @file_get_contents(studio_var('drive-mirror-policy.json')), true);
+    if (is_array($mp)) {
+        // Default to standby (enabled=false) on peer so both bridges never double-copy into MOH simultaneously.
+        $mp['enabled'] = in_array(strtolower((string) ($a['mirror_enabled'] ?? '0')), ['1', 'true', 'yes'], true);
+        $bundle['mirror_policy'] = $mp;
+    }
+    $stCode = 0; $stBody = null;
+    try { [$stCode, $stBody] = studio_http('GET', $peer . '/status.php', [], null, 15); } catch (Throwable $e) { $stBody = $e->getMessage(); }
+    $headers = ['Content-Type: application/x-www-form-urlencoded'];
+    $nonce = (string) ($_SERVER['HTTP_X_STUDIO_NONCE'] ?? '');
+    $ref = (string) ($_SERVER['HTTP_X_STUDIO_REF'] ?? '');
+    if ($nonce !== '' && $ref !== '') {
+        $headers[] = 'X-Studio-Nonce: ' . $nonce;
+        $headers[] = 'X-Studio-Ref: ' . $ref;
+    } elseif (strlen(studio_secret('ADMIN_KEY')) >= 32) {
+        $headers[] = 'X-Studio-Key: ' . studio_secret('ADMIN_KEY');
+    }
+    $payload = http_build_query([
+        'job' => 'drive_peer_receive',
+        'bundle_json' => json_encode($bundle, JSON_UNESCAPED_SLASHES),
+    ]);
+    [$code, $resp] = studio_http('POST', $peer . '/run.php', $headers, $payload, 45);
+    studio_log('drive-accounts', "peer-push to=$peer http=$code accounts=" . implode(',', array_keys($accounts)));
+    return [
+        'source' => $self,
+        'peer' => $peer,
+        'peer_status_http' => $stCode,
+        'peer_version' => is_array($stBody) ? ($stBody['deployed']['version'] ?? null) : null,
+        'push_http' => $code,
+        'peer_response' => is_array($resp) ? $resp : substr((string) $resp, 0, 300),
+    ];
+}
+
