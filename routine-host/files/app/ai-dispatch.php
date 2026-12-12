@@ -156,6 +156,22 @@ function rt_ai_fire_process(string $processKey, string $jobId, string $runId, ar
         if ($code >= 200 && $code < 300) {
             return ['state' => 'fired', 'via' => $alias, 'fired_at' => time(), 'session' => (string) ($r['session'] ?? '')];
         }
+        // 401 = token expired/invalid — try legacy key before giving up
+        if ($code === 401 && $alias === 'acct-claude-main') {
+            $legacy = rt_ai_legacy_claude_key();
+            if ($legacy !== null) {
+                $r2 = r_fire([
+                    'url' => (string) $legacy['url'],
+                    'token' => (string) $legacy['token'],
+                    'beta' => (string) ($legacy['beta'] ?? R_DEFAULT_BETA),
+                ], $jobId, $runId);
+                $code2 = (int) $r2['code'];
+                if ($code2 >= 200 && $code2 < 300) {
+                    r_log("ai-dispatch: vault 401 for {$alias}, legacy key worked for {$runId}");
+                    return ['state' => 'fired', 'via' => 'acct-a-agent-project-backup (legacy fallback)', 'fired_at' => time(), 'session' => (string) ($r2['session'] ?? '')];
+                }
+            }
+        }
         if (rt_ai_is_rate_limited($code)) {
             return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} (429)", 'code' => 429, 'retry' => (int) ($r['retry'] ?? 3600)];
         }
