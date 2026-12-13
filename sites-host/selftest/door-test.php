@@ -110,6 +110,34 @@ $check('standby migrate allowed when allow_standby=true (200)', $cStbAllow === 2
 ]);
 $check('active primary migrate on pwa succeeds when active_primary=primary (200)', $cActOk === 200 && ($rActOk['ok'] ?? false) === true);
 $check('standby guard blocks pwa-ir2 when active_primary=primary', door_standby_migrate_block_reason('stylistcrm', 'pwa-ir2', []) !== null);
+
+// 6c. Bidirectional peer DB lookup, mirror_ddl mirroring, and post-migrate schema parity comparison
+$testSite = ['mirrors' => ['pwa' => ['pwa-ir2']], 'envs' => ['pwa' => 'u1', 'pwa-ir2' => 'u2']];
+$check('door_peer_db_env resolves pwa <-> pwa-ir2 bidirectionally',
+    door_peer_db_env($testSite, 'pwa') === 'pwa-ir2' && door_peer_db_env($testSite, 'pwa-ir2') === 'pwa');
+
+$cmpOk = door_compare_table_lists(
+    [['TABLE_NAME' => 'factor'], ['TABLE_NAME' => 'sms_credit_tx'], ['TABLE_NAME' => 'schema_migration_log']],
+    [['TABLE_NAME' => 'factor'], ['TABLE_NAME' => 'sms_credit_tx'], ['TABLE_NAME' => 'change_log_archive_manifest']],
+    'pwa-ir2', 'pwa'
+);
+$check('door_compare_table_lists matches ignoring host-local tables',
+    $cmpOk['ok'] === true && $cmpOk['warning'] === null && $cmpOk['target_tables'] === 2 && $cmpOk['peer_tables'] === 2);
+
+$cmpDrift = door_compare_table_lists(
+    [['TABLE_NAME' => 'factor'], ['TABLE_NAME' => 'sms_credit_tx']],
+    [['TABLE_NAME' => 'factor']],
+    'pwa-ir2', 'pwa'
+);
+$check('door_compare_table_lists flags schema_drift_detected when table missing on peer',
+    $cmpDrift['ok'] === false && $cmpDrift['warning'] === 'schema_drift_detected' && $cmpDrift['only_in_target'] === ['sms_credit_tx']);
+
+[$cMirDdl, $rMirDdl] = $call([
+    'site' => 'stylistcrm', 'env' => 'pwa', 'action' => 'migrate', 'actor' => 'gemini',
+    'approval_quote' => 'تأیید مهاجرت ساختاری', 'file' => 'migrations/test_ddl_mirror.php', 'mirror_ddl' => true,
+]);
+$check('mirror_ddl=true runs migration on peer env too',
+    $cMirDdl === 200 && ($rMirDdl['ok'] ?? false) === true && ($rMirDdl['mirrors']['pwa-ir2']['ok'] ?? false) === true);
 @unlink($syncStateFile);
 
 // 7. Rate limit closes door after 20 bad attempts

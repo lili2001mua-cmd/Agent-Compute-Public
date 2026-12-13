@@ -152,6 +152,65 @@ function door_standby_migrate_block_reason(string $siteName, string $env, array 
     return null;
 }
 
+/** Resolve bidirectional peer DB env (e.g. pwa <-> pwa-ir2) from sites.php mirrors map. */
+function door_peer_db_env(array $site, string $env): ?string {
+    $mirrors = is_array($site['mirrors'] ?? null) ? $site['mirrors'] : [];
+    $envs = is_array($site['envs'] ?? null) ? $site['envs'] : [];
+    foreach (($mirrors[$env] ?? []) as $m) {
+        $m = (string) $m;
+        if ($m !== '' && $m !== $env && isset($envs[$m])) return $m;
+    }
+    foreach ($mirrors as $src => $targets) {
+        if ($src !== $env && isset($envs[$src]) && is_array($targets) && in_array($env, $targets, true)) {
+            return (string) $src;
+        }
+    }
+    return null;
+}
+
+/** Pure table-list parity comparison for post-migrate schema drift detection (unit-testable). */
+function door_compare_table_lists(array $targetTables, array $peerTables, string $env, string $peerEnv): array {
+    $filter = function (array $rows): array {
+        $out = [];
+        foreach ($rows as $t) {
+            $name = is_array($t) ? (string) ($t['TABLE_NAME'] ?? '') : (string) $t;
+            if ($name === '') continue;
+            if (function_exists('db_parity_is_host_local_table') && db_parity_is_host_local_table($name)) continue;
+            $out[$name] = true;
+        }
+        $list = array_keys($out);
+        sort($list, SORT_STRING);
+        return $list;
+    };
+    $tList = $filter($targetTables);
+    $pList = $filter($peerTables);
+    $onlyTarget = array_values(array_diff($tList, $pList));
+    $onlyPeer   = array_values(array_diff($pList, $tList));
+    $ok = (!$onlyTarget && !$onlyPeer);
+    return [
+        'checked'        => true,
+        'ok'             => $ok,
+        'target_env'     => $env,
+        'peer_env'       => $peerEnv,
+        'target_tables'  => count($tList),
+        'peer_tables'    => count($pList),
+        'only_in_target' => $onlyTarget,
+        'only_in_peer'   => $onlyPeer,
+        'warning'        => $ok ? null : 'schema_drift_detected',
+    ];
+}
+
+/** Query comparable base tables on both DB envs right after migrate to catch DDL drift immediately. */
+function door_check_migrate_schema_parity(array $site, string $env, string $peerEnv): array {
+    $sql = "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME";
+    [$c1, $j1] = dh_post($site, $env, ['action' => 'query', 'sql' => $sql]);
+    [$c2, $j2] = dh_post($site, $peerEnv, ['action' => 'query', 'sql' => $sql]);
+    if ($c1 !== 200 || $c2 !== 200 || !is_array($j1['rows'] ?? null) || !is_array($j2['rows'] ?? null)) {
+        return ['checked' => false, 'ok' => true, 'reason' => 'table_list_unavailable'];
+    }
+    return door_compare_table_lists($j1['rows'], $j2['rows'], $env, $peerEnv);
+}
+
 /** Execute one validated, decrypted request against the site's sync.php (or env HTTP host for `run`). */
 function door_dispatch(array $req, string $id): array {
     $siteName = (string) ($req['site'] ?? 'stylistcrm');
@@ -340,8 +399,29 @@ function door_dispatch(array $req, string $id): array {
             return [409, ['ok' => false, 'error' => 'standby_migrate_blocked', 'detail' => $blockReason]];
         }
         [$code, $j, $err] = dh_post($site, $env, ['action' => 'migrate', 'ref' => 'main', 'file' => $mig, 'files' => []]);
-        door_log("$id actor=$actor $siteName/$env migrate file=$mig http=$code ok=" . (!empty($j['ok']) ? '1' : '0'));
-        return [200, ['ok' => $code === 200 && !empty($j['ok']), 'http' => $code, 'bridge' => $j] + ($err ? ['error' => $err] : [])];
+        $ok = $code === 200 && !empty($j['ok']);
+        $mirrorOut = [];
+        $peerEnv = ($siteName === 'stylistcrm' && in_array($env, ['pwa', 'pwa-ir2'], true))
+            ? door_peer_db_env($site, $env)
+            : null;
+        if ($ok && !empty($req['mirror_ddl']) && $peerEnv !== null) {
+            [$mc, $mj, $me] = dh_post($site, $peerEnv, ['action' => 'migrate', 'ref' => 'main', 'file' => $mig, 'files' => []]);
+            $mok = $mc === 200 && !empty($mj['ok']);
+            $mirrorOut[$peerEnv] = ['ok' => $mok, 'http' => $mc, 'bridge' => $mj] + ($me ? ['error' => $me] : []);
+            if (!$mok) $ok = false;
+        }
+        $schemaParity = null;
+        if ($ok && $peerEnv !== null && ($req['check_schema_parity'] ?? true) !== false) {
+            $schemaParity = door_check_migrate_schema_parity($site, $env, $peerEnv);
+            if (!empty($schemaParity['checked']) && empty($schemaParity['ok'])) {
+                door_log("$id actor=$actor $siteName/$env migrate SCHEMA_DRIFT file=$mig only_target=" . implode(',', $schemaParity['only_in_target']) . " only_peer=" . implode(',', $schemaParity['only_in_peer']));
+            }
+        }
+        door_log("$id actor=$actor $siteName/$env migrate file=$mig mirror_ddl=" . (!empty($req['mirror_ddl']) ? '1' : '0') . " http=$code ok=" . ($ok ? '1' : '0'));
+        return [200, ['ok' => $ok, 'http' => $code, 'bridge' => $j]
+            + ($mirrorOut ? ['mirrors' => $mirrorOut] : [])
+            + ($schemaParity !== null ? ['schema_parity' => $schemaParity] : [])
+            + ($err ? ['error' => $err] : [])];
     }
 
     if ($action === 'run') {

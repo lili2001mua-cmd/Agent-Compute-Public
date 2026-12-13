@@ -8,7 +8,7 @@ parse_str($uri['query'] ?? '', $qs);
 $log = fn($s) => file_put_contents("$dir/calls.log", $s . "\n", FILE_APPEND);
 $json = function ($code, $v) { http_response_code($code); header('Content-Type: application/json'); echo json_encode($v); exit; };
 
-if (preg_match('#^/(pwa|hub|help)/sync\.php$#', $path, $m)) {
+if (preg_match('#^/(pwa|hub|help|pwa-ir2|hub-ir2|help-ir2)/sync\.php$#', $path, $m)) {
     $body = file_get_contents('php://input');
     if (($_SERVER['HTTP_X_SIGNATURE'] ?? '') !== 'sha256=' . hash_hmac('sha256', $body, 'test-deploy-secret')) $json(403, ['ok' => false, 'error' => 'signature']);
     $req = json_decode($body, true);
@@ -19,7 +19,7 @@ if (preg_match('#^/(pwa|hub|help)/sync\.php$#', $path, $m)) {
         $json(200, ['ok' => true, 'total' => 3, 'lines' => array_slice($all, $start, 2), 'done' => $start + 2 >= 3, 'next' => $start + 2]);
     }
     $rows = [];
-    foreach ($req['files'] as $f) $rows[] = is_array($f)
+    foreach (($req['files'] ?? []) as $f) $rows[] = is_array($f)
         ? ['repo' => $f['repo'], 'ok' => hash('sha256', base64_decode($f['b64'])) === $f['sha256'], 'sha256' => $f['sha256']]
         : ['repo' => $f, 'ok' => true];
     $json(200, ['ok' => true, 'results' => $rows]);
