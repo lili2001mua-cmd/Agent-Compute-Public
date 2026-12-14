@@ -126,6 +126,24 @@ function job_drive_list(array $a): array {
     return ['email' => $who['user']['emailAddress'] ?? '', 'quota' => $who['storageQuota'] ?? [], 'root' => $ls['files'] ?? []];
 }
 
+// Remove an extra account's access entirely: revoke its refresh token at Google, then delete its stored file.
+// Protected accounts (SORKH, BACKUP, and whatever drive-default.json points to) can never be deleted here.
+function job_drive_account_delete(array $a): array {
+    $acc = da_name((string) ($a['account'] ?? ''));
+    $protected = ['SORKH', 'BACKUP'];
+    $def = @json_decode((string) @file_get_contents(studio_var('drive-default.json')), true);
+    if (is_array($def) && !empty($def['account'])) $protected[] = da_name((string) $def['account']);
+    if (in_array($acc, $protected, true)) throw new RuntimeException("account $acc is protected and cannot be deleted");
+    $f = studio_var('drive-accounts') . '/' . $acc . '.json';
+    $data = @json_decode((string) @file_get_contents($f), true);
+    if (!is_array($data) || empty($data['refresh_token'])) throw new RuntimeException("account $acc is not connected");
+    [$revoke_http, $r] = studio_http('POST', 'https://oauth2.googleapis.com/revoke',
+        ['Content-Type: application/x-www-form-urlencoded'], http_build_query(['token' => (string) $data['refresh_token']]));
+    $deleted = @unlink($f);
+    studio_log('drive-accounts', "deleted $acc (revoke http=$revoke_http, file=" . ($deleted ? 'removed' : 'missing') . ')');
+    return ['account' => $acc, 'revoked' => ($revoke_http === 200), 'revoke_http' => $revoke_http, 'file_deleted' => $deleted];
+}
+
 // Seed Drive OAuth files on a fresh host (authenticated door only; never prints secrets).
 function job_drive_seed(array $a): array {
     $client = @json_decode((string) ($a['client_json'] ?? ''), true);
