@@ -536,23 +536,26 @@ function tg_chain_op($api, string $op, array $a, ?string $idem): array {
             $title = mb_substr((string) ($a['title'] ?? ''), 0, 128); if ($title === '') throw new RuntimeException('create_channel: title');
             $u = $api->channels->createChannel(broadcast: true, title: $title, about: mb_substr((string) ($a['about'] ?? ''), 0, 255));
             $ch = $u['chats'][0] ?? null; if (!$ch) throw new RuntimeException('create_channel: no chat in updates');
-            $id = -1000000000000 - (int) $ch['id'];
+            $rawId = (int) $ch['id'];
+            $id = ($rawId < -1000000000000) ? $rawId : (-1000000000000 - abs($rawId));
             $c = tg_chain_chats(); $c['chats'][(string) $id] = ['kind' => 'created', 'title' => $title, 'label' => $title, 'added' => time()]; tg_chain_save($c);
             return ['id' => $id, 'chats' => [tg_tl_clean($ch)]];
         case 'edit_title':
             $peer = tg_chain_peer($a['peer'], TG_CHAIN_KINDS_WRITE);
+            $chan = ($peer > 0) ? (-1000000000000 - $peer) : $peer;
             tg_rate('edit_hour');
             $title = mb_substr((string) ($a['title'] ?? ''), 0, 128);
-            try { $api->channels->editTitle(channel: tg_ip($peer), title: $title); }
+            try { $api->channels->editTitle(channel: tg_ip($chan), title: $title); }
             catch (\danog\MadelineProto\RPCErrorException $e) { if ($e->rpc !== 'CHAT_NOT_MODIFIED') throw $e; }
             $c = tg_chain_chats(); $c['chats'][(string) $peer]['title'] = $title; tg_chain_save($c);
             return ['ok' => true, 'title' => $title];
         case 'edit_photo':
             $peer = tg_chain_peer($a['peer'], TG_CHAIN_KINDS_WRITE);
+            $chan = ($peer > 0) ? (-1000000000000 - $peer) : $peer;
             tg_rate('edit_hour');
             $path = tg_upload_path((string) ($a['upload'] ?? ''));
-            try { $api->channels->editPhoto(channel: tg_ip($peer), photo: ['_' => 'inputChatUploadedPhoto', 'file' => $api->upload($path, 'photo.jpg')]); }
-            finally { @unlink($path); }
+            $api->channels->editPhoto(channel: tg_ip($chan), photo: ['_' => 'inputChatUploadedPhoto', 'file' => $api->upload($path, 'photo.jpg')]);
+            @unlink($path);
             return ['ok' => true];
     }
     throw new RuntimeException('UNKNOWN_OP: ' . $op);
