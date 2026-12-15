@@ -89,6 +89,12 @@ ops_guard_clock_tick();
 require_once __DIR__ . '/vault_capsule.php';
 ops_vault_capsule_tick();
 
+// Unified HBV1 encrypted vault capsule & 3-way zero-AI sync (Bridge 1 <-> private repo `bridge` <-> Bridge 2).
+if (is_file(__DIR__ . '/unified_capsule.php')) {
+    require_once __DIR__ . '/unified_capsule.php';
+    ops_unified_capsule_sync_tick();
+}
+
 // Automatic 90-day GitHub token rotation & health monitor (app/token_watch.php, 1405-09-08).
 require_once __DIR__ . '/token_watch.php';
 ops_token_watch_tick();

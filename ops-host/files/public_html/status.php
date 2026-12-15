@@ -34,6 +34,7 @@ echo json_encode([
         return ['ready' => (bool) ($m['capsule_ready'] ?? false), 'files_count' => (int) ($m['files_count'] ?? 0),
                 'bytes' => (int) ($m['capsule_bytes'] ?? 0), 'updated_utc' => $m['updated_utc'] ?? null, 'reason' => $m['reason'] ?? null];
     })(),
+    'unified_capsule' => @json_decode((string) @file_get_contents(ops_var('unified-capsule-sync.json')), true) ?: null,
     'token_watch' => (function () {
         $x = @json_decode((string) @file_get_contents(ops_var('token-watch.json')), true);
         if (!is_array($x)) return null;
