@@ -54,9 +54,10 @@ function dsm_call(string $acc, string $method, string $path, array $query = [], 
     return is_array($r) ? $r : [];
 }
 
-// Copy files sequentially via studio_http (shared PHP on studio.hohedoc.ir disables curl_multi_*).
+// Copy files sequentially reusing a single curl handle (HTTP/2 keep-alive avoids per-file TLS handshakes).
 function dsm_copy_batch(string $dstAcc, array $items): array {
     $tok = dsm_token($dstAcc);
+    $ch = curl_init();
     $results = [];
     foreach ($items as $idx => $it) {
         $url = DRIVE_API . '/files/' . rawurlencode($it['id']) . '/copy?' . http_build_query([
@@ -71,12 +72,26 @@ function dsm_copy_batch(string $dstAcc, array $items): array {
             'appProperties' => $appProps,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-        [$code, $data] = studio_http('POST', $url, [
-            'Authorization: Bearer ' . $tok,
-            'Content-Type: application/json; charset=UTF-8',
-        ], $payload, 180);
-        $results[$idx] = ['code' => $code, 'data' => $data, 'err' => $code === 0 ? 'network error' : ''];
+        curl_setopt_array($ch, [
+            CURLOPT_URL            => $url,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CUSTOMREQUEST  => 'POST',
+            CURLOPT_HTTPHEADER     => [
+                'Authorization: Bearer ' . $tok,
+                'Content-Type: application/json; charset=UTF-8',
+            ],
+            CURLOPT_POSTFIELDS     => $payload,
+            CURLOPT_TIMEOUT        => 180,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_USERAGENT      => 'studio-host-sorkh-mirror',
+        ]);
+        $raw = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        $results[$idx] = ['code' => $code, 'data' => is_array($data) ? $data : (string) $raw, 'err' => $raw === false ? $err : ''];
     }
+    curl_close($ch);
     return $results;
 }
 
@@ -275,10 +290,10 @@ function dsm_copy_step(array &$s): bool {
     if (empty($s['queue'])) return false;
     $head = $s['queue'][0];
 
-    // Batch consecutive file items (skipping already-matched ones immediately, copying up to 4 in parallel).
+    // Batch consecutive file items (skipping already-matched ones immediately, copying up to 12 per keep-alive batch).
     if ($head['kind'] === 'file') {
         $batch = [];
-        while (!empty($s['queue']) && $s['queue'][0]['kind'] === 'file' && count($batch) < 4) {
+        while (!empty($s['queue']) && $s['queue'][0]['kind'] === 'file' && count($batch) < 12) {
             $it = array_shift($s['queue']);
             $existing = $s['dst_files'][$it['id']] ?? null;
             if (!$existing) {
