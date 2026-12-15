@@ -15,6 +15,15 @@ $start = time();
 while (time() - $start < 50 && queue_run_one() !== null) {}
 try { drive_migrate_step(max(10, 45 - (time() - $start))); } catch (Throwable $e) { studio_log('drive-migrate', 'step failed: ' . $e->getMessage()); }
 try { if (function_exists('drive_mirror_cron')) drive_mirror_cron(); } catch (Throwable $e) { studio_log('drive-mirror', 'cron failed: ' . $e->getMessage()); }
+if (is_file(__DIR__ . '/drive_sorkh_mirror.php')) {
+    try {
+        require_once __DIR__ . '/drive_sorkh_mirror.php';
+        drive_sorkh_mirror_step(max(10, 45 - (time() - $start)));
+        drive_sorkh_mirror_cron();
+    } catch (Throwable $e) {
+        studio_log('drive-sorkh-mirror', 'tick failed: ' . $e->getMessage());
+    }
+}
 // hourly, see link_sweep.php — loaded only if present, so a missing/rejected file can never stop the tick
 if (is_file(__DIR__ . '/link_sweep.php')) { try { require_once __DIR__ . '/link_sweep.php'; link_sweep_step(); } catch (Throwable $e) { studio_log('link-sweep', 'step failed: ' . $e->getMessage()); } }
 // Ensure My-Sites RSA public key exists for sibling sites-host daily encrypted DB backups
