@@ -49,32 +49,65 @@ function ghm_list_drive_bundles(): array {
     return $out;
 }
 
+const GHM_KNOWN_REPOS = [
+    'Agent-Project-Backup',
+    'stylistcrm',
+    'Agent-Compute-Public',
+    'Gemini-Agent-Backup',
+    'Grok-Agent-Backup',
+    'ChatGPT-Agent-Backup',
+    'stylistdirectory',
+    'Elina-Color-Center',
+    'gold-garden-tales',
+];
+
 function ghm_list_github_repos(string $tok): array {
+    $hdrs = [
+        'Authorization: Bearer ' . $tok,
+        'Accept: application/vnd.github+json',
+        'X-GitHub-Api-Version: 2022-11-28',
+    ];
     $repos = [];
-    for ($page = 1; $page <= 5; $page++) {
-        $url = 'https://api.github.com/user/repos?per_page=100&affiliation=owner&sort=pushed&page=' . $page;
-        [$c, $raw] = dh_http('GET', $url, [
-            'Authorization: Bearer ' . $tok,
-            'Accept: application/vnd.github+json',
-            'X-GitHub-Api-Version: 2022-11-28',
-        ], null, 30);
-        if ($c !== 200) throw new RuntimeException("github repos HTTP $c");
-        $arr = json_decode((string) $raw, true);
-        if (!is_array($arr) || empty($arr)) break;
-        foreach ($arr as $r) {
-            if (!empty($r['name']) && !empty($r['full_name'])) {
-                $repos[] = [
-                    'name'           => (string) $r['name'],
-                    'full_name'      => (string) $r['full_name'],
-                    'pushed_at'      => (string) ($r['pushed_at'] ?? ''),
-                    'default_branch' => (string) ($r['default_branch'] ?? 'main'),
-                    'size_kb'        => (int) ($r['size'] ?? 0),
-                ];
+    // Try /user/repos first (discovers future repos automatically when token allows it).
+    [$c0, $raw0] = dh_http('GET', 'https://api.github.com/user/repos?per_page=100&sort=pushed', $hdrs, null, 30);
+    if ($c0 === 200) {
+        $arr = json_decode((string) $raw0, true);
+        if (is_array($arr)) {
+            foreach ($arr as $r) {
+                if (!empty($r['name']) && !empty($r['full_name'])) {
+                    $repos[$r['name']] = [
+                        'name'           => (string) $r['name'],
+                        'full_name'      => (string) $r['full_name'],
+                        'pushed_at'      => (string) ($r['pushed_at'] ?? ''),
+                        'default_branch' => (string) ($r['default_branch'] ?? 'main'),
+                        'size_kb'        => (int) ($r['size'] ?? 0),
+                    ];
+                }
             }
         }
-        if (count($arr) < 100) break;
     }
-    return $repos;
+    // Fine-grained PAT fallback: query each known holding repo directly via /repos/{owner}/{repo}.
+    if (empty($repos)) {
+        $owner = function_exists('hv_owner') ? hv_owner(DH_ROOT) : '';
+        if ($owner === '') throw new RuntimeException("github repos HTTP $c0 (no owner for fallback)");
+        foreach (GHM_KNOWN_REPOS as $name) {
+            [$c, $raw] = dh_http('GET', 'https://api.github.com/repos/' . rawurlencode($owner) . '/' . rawurlencode($name), $hdrs, null, 30);
+            if ($c === 200) {
+                $r = json_decode((string) $raw, true);
+                if (is_array($r) && !empty($r['full_name'])) {
+                    $repos[$name] = [
+                        'name'           => (string) $r['name'],
+                        'full_name'      => (string) $r['full_name'],
+                        'pushed_at'      => (string) ($r['pushed_at'] ?? ''),
+                        'default_branch' => (string) ($r['default_branch'] ?? 'main'),
+                        'size_kb'        => (int) ($r['size'] ?? 0),
+                    ];
+                }
+            }
+        }
+        if (empty($repos)) throw new RuntimeException("github repos HTTP $c0 and direct repo queries empty");
+    }
+    return array_values($repos);
 }
 
 function ghm_find_git(): string {
@@ -288,6 +321,7 @@ function dh_github_mirror(): void {
             'skipped'          => $skipped,
             'errors'           => array_slice($errors, 0, 10),
         ]);
+        if ($ok) dh_state_set('github_mirror_error', null);
         dh_log("github_mirror ok=" . ($ok ? '1' : '0') . " total=" . count($repos) . " upd=$updated skip=$skipped mode=$modeUsed");
     } finally {
         flock($lock, LOCK_UN);
