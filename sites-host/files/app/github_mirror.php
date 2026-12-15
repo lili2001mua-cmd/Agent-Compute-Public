@@ -53,9 +53,11 @@ const GHM_KNOWN_REPOS = [
     'Agent-Project-Backup',
     'stylistcrm',
     'Agent-Compute-Public',
+    'bridge',
     'Gemini-Agent-Backup',
     'Grok-Agent-Backup',
     'ChatGPT-Agent-Backup',
+    'Claude-Project-Backup',
     'stylistdirectory',
     'Elina-Color-Center',
     'gold-garden-tales',
@@ -86,11 +88,11 @@ function ghm_list_github_repos(string $tok): array {
             }
         }
     }
-    // Fine-grained PAT fallback: query each known holding repo directly via /repos/{owner}/{repo}.
-    if (empty($repos)) {
-        $owner = function_exists('hv_owner') ? hv_owner(DH_ROOT) : '';
-        if ($owner === '') throw new RuntimeException("github repos HTTP $c0 (no owner for fallback)");
+    // Always ensure every known holding repo (including private `bridge`) is checked via /repos/{owner}/{repo}.
+    $owner = function_exists('hv_owner') ? hv_owner(DH_ROOT) : '';
+    if ($owner !== '') {
         foreach (GHM_KNOWN_REPOS as $name) {
+            if (isset($repos[$name])) continue;
             [$c, $raw] = dh_http('GET', 'https://api.github.com/repos/' . rawurlencode($owner) . '/' . rawurlencode($name), $hdrs, null, 30);
             if ($c === 200) {
                 $r = json_decode((string) $raw, true);
@@ -105,8 +107,8 @@ function ghm_list_github_repos(string $tok): array {
                 }
             }
         }
-        if (empty($repos)) throw new RuntimeException("github repos HTTP $c0 and direct repo queries empty");
     }
+    if (empty($repos)) throw new RuntimeException("github repos HTTP $c0 and direct repo queries empty");
     return array_values($repos);
 }
 
