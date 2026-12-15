@@ -9,7 +9,8 @@
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/editbus.php';   // hohe_backup_drive(): the BACKUP token from the studio host's var/
 
-const MYS_SITE_FOLDERS = ['stylistcrm' => '14jyX35hw6auN3wtJymNTBqNQ1_2i5sSy'];   // My-Sites/<site>/ (drive-tree.md)
+const MYS_DRIVE_ACCOUNT = 'LILI';
+const MYS_SITE_FOLDERS = ['stylistcrm' => '1JsLqAV4u4Mh3ndeKkF-ub_96OT6SJ68Y'];   // LILI / Mirror-Stylist-DB
 const MYS_DB_ENVS = ['stylistcrm' => ['pwa']];
 const MYS_CHUNK = 1048576;
 const MYS_UP_CHUNK = 8 * 1048576;
@@ -101,9 +102,44 @@ function mys_encrypt(string $src, string $dst, string $pem): void {
     fclose($in); fclose($out);
 }
 
+function mys_drive_token(bool $force = false): string {
+    $parent = dirname(realpath(DH_ROOT) ?: DH_ROOT);
+    $selfDom = basename(realpath(DH_ROOT) ?: DH_ROOT);
+    $cands = [];
+    if (preg_match('/^[^.]+\.(.+)$/', $selfDom, $m)) $cands[] = $parent . '/studio.' . $m[1] . '/var';
+    $cands[] = $parent . '/studio.hohe1.ir/var';
+    $cands[] = $parent . '/studio.hohedoc.ir/var';
+    $acc = preg_replace('/[^A-Z0-9_]/', '', MYS_DRIVE_ACCOUNT);
+    $sv = $cands[0];
+    foreach (array_unique($cands) as $cand) {
+        if (@is_file("$cand/drive-accounts/$acc.json")) { $sv = $cand; break; }
+    }
+    $cache = "$sv/drive-token-" . strtolower($acc) . '.json';
+    $c = @json_decode((string) @file_get_contents($cache), true);
+    if (!$force && is_array($c) && ($c['exp'] ?? 0) > time() + 120 && !empty($c['tok'])) return (string) $c['tok'];
+    $cl = @json_decode((string) @file_get_contents("$sv/drive-web-client.json"), true);
+    $ac = @json_decode((string) @file_get_contents("$sv/drive-accounts/$acc.json"), true);
+    if (empty($cl['id']) || empty($cl['secret']) || empty($ac['refresh_token'])) {
+        throw new RuntimeException("Drive credentials missing for $acc on studio host");
+    }
+    [$code, $r] = dh_http('POST', 'https://oauth2.googleapis.com/token', ['Content-Type: application/x-www-form-urlencoded'], http_build_query([
+        'client_id' => $cl['id'], 'client_secret' => $cl['secret'], 'refresh_token' => $ac['refresh_token'], 'grant_type' => 'refresh_token']));
+    $r = is_array($r) ? $r : json_decode((string) $r, true);
+    if (empty($r['access_token'])) throw new RuntimeException("Google refused $acc token refresh ($code)");
+    $exp = time() + (int) ($r['expires_in'] ?? 3000);
+    @file_put_contents("$cache.tmp", json_encode(['tok' => $r['access_token'], 'exp' => $exp]));
+    @chmod("$cache.tmp", 0600);
+    @rename("$cache.tmp", $cache);
+    return (string) $r['access_token'];
+}
+
 function mys_drive(string $method, string $url, ?string $body = null, array $h = [], int $timeout = 120): array {
-    $tok = hohe_backup_drive(DH_ROOT)[0];
+    $tok = mys_drive_token();
     [$c, $raw] = dh_http($method, $url, array_merge(["Authorization: Bearer $tok"], $h), $body, $timeout);
+    if ($c === 401) {
+        $tok = mys_drive_token(true);
+        [$c, $raw] = dh_http($method, $url, array_merge(["Authorization: Bearer $tok"], $h), $body, $timeout);
+    }
     return [$c, (string) $raw];
 }
 
@@ -126,7 +162,7 @@ function mys_folder(string $parent, string $name, string $tag, int $timeout = 12
 
 function mys_upload(string $path, string $name, string $parent, array $ap, int $startTimeout = 60, int $chunkTimeout = 300): array {
     $size = filesize($path);
-    $tok = hohe_backup_drive(DH_ROOT)[0];
+    $tok = mys_drive_token();
     $loc = '';
     $ch = curl_init('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,md5Checksum');
     curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $startTimeout,
@@ -294,8 +330,10 @@ function dh_mysites_daily(): void {
             $k = "$name/$env";
             $prev = $st[$k] ?? [];
             $prevInc = $stInc[$k] ?? [];
-            if (!mys_full_due($prev, $prevInc, $now, $teh)) { $out[$k] = $prev; continue; }
-            if (($prev['day'] ?? '') === $day && (($prev['tries'] ?? 0) >= 6 || $now - strtotime($prev['utc'] ?? '') < 1800)) { $out[$k] = $prev; continue; }   // a failed day retries every 30 min, up to 6 times
+            $targetFolder = MYS_SITE_FOLDERS[$name] ?? '';
+            $targetChanged = (($prev['target_folder'] ?? '') !== $targetFolder);
+            if (!$targetChanged && !mys_full_due($prev, $prevInc, $now, $teh)) { $out[$k] = $prev; continue; }
+            if (!$targetChanged && ($prev['day'] ?? '') === $day && (($prev['tries'] ?? 0) >= 6 || $now - strtotime($prev['utc'] ?? '') < 1800)) { $out[$k] = $prev; continue; }   // a failed day retries every 30 min, up to 6 times
             if (!$isPrimary) {
                 try {
                     if ($standbyIdx === null) $standbyIdx = mys_load_merged_index_files(MYS_SITE_FOLDERS[$name], 1, 30);
@@ -303,18 +341,19 @@ function dh_mysites_daily(): void {
                     $insp = mys_standby_inspect_index($standbyIdx, 'db', $env, '', $now, $staleLimit);
                     if (!$insp['takeover']) {
                         $out[$k] = ['day' => $day, 'ok' => true, 'utc' => gmdate('c'), 'mode' => MYS_FULL_MODE,
-                                    'standby' => true, 'skipped' => 'primary_active', 'primary_age_s' => $insp['age_sec']];
+                                    'target_folder' => $targetFolder, 'standby' => true, 'skipped' => 'primary_active', 'primary_age_s' => $insp['age_sec']];
                         continue;
                     }
                 } catch (Throwable $e) {
                     $out[$k] = ['day' => $day, 'ok' => false, 'utc' => gmdate('c'), 'standby' => true,
+                                'target_folder' => $targetFolder,
                                 'tries' => (($prev['day'] ?? '') === $day ? ($prev['tries'] ?? 0) : 0) + 1,
                                 'error' => 'standby-check: ' . substr($e->getMessage(), 0, 180)];
                     continue;
                 }
             }
-            try { $out[$k] = ['day' => $day, 'ok' => true, 'utc' => gmdate('c'), 'mode' => MYS_FULL_MODE, 'standby_takeover' => !$isPrimary] + mys_backup_db($name, $site, $env); }
-            catch (Throwable $e) { $out[$k] = ['day' => $day, 'ok' => false, 'utc' => gmdate('c'), 'tries' => (($prev['day'] ?? '') === $day ? ($prev['tries'] ?? 0) : 0) + 1,
+            try { $out[$k] = ['day' => $day, 'ok' => true, 'utc' => gmdate('c'), 'mode' => MYS_FULL_MODE, 'target_folder' => $targetFolder, 'account' => MYS_DRIVE_ACCOUNT, 'standby_takeover' => !$isPrimary] + mys_backup_db($name, $site, $env); }
+            catch (Throwable $e) { $out[$k] = ['day' => $day, 'ok' => false, 'utc' => gmdate('c'), 'target_folder' => $targetFolder, 'tries' => (($prev['day'] ?? '') === $day && !$targetChanged ? ($prev['tries'] ?? 0) : 0) + 1,
                                                 'error' => substr($e->getMessage(), 0, 200)]; }
             dh_log("mysites $k " . ($out[$k]['ok'] ? 'ok' : 'FAIL ' . $out[$k]['error']));
         }
