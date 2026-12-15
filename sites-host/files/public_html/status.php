@@ -27,6 +27,8 @@ echo json_encode([
     'mysites_error' => $st['mysites_error'] ?? null,
     'mysites_inc' => $st['mysites_inc'] ?? (object) [],  // 5-minute incremental DB backup to My-Sites (app/mysites.php)
     'mysites_inc_error' => $st['mysites_inc_error'] ?? null,
+    'github_mirror' => $st['github_mirror'] ?? (object) [],  // 6h dual-bridge GitHub mirror -> LILI/Mirror-GitHub (app/github_mirror.php)
+    'github_mirror_error' => $st['github_mirror_error'] ?? null,
     'de_mirror_error' => $st['de_mirror_error'] ?? null,
     'db_parity_error' => $st['db_parity_error'] ?? null,
     'stylist_admin_error' => $st['stylist_admin_error'] ?? null,

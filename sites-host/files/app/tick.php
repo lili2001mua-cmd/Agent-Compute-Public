@@ -19,9 +19,14 @@ require_once __DIR__ . '/db_parity_audit.php';
 require_once __DIR__ . '/code_parity_audit.php';
 require_once __DIR__ . '/stylist_admin_bridge.php';
 require_once __DIR__ . '/cluster_switch_console.php';
+if (is_file(__DIR__ . '/github_mirror.php')) require_once __DIR__ . '/github_mirror.php';
 set_time_limit(0);
 if (in_array('--bg-mysites-inc', $argv ?? [], true)) {
     try { dh_mysites_incremental(); } catch (Throwable $e) { dh_state_set('mysites_inc_error', substr($e->getMessage(), 0, 200)); }
+    exit(0);
+}
+if (in_array('--bg-github-mirror', $argv ?? [], true)) {
+    try { if (function_exists('dh_github_mirror')) dh_github_mirror(); } catch (Throwable $e) { dh_state_set('github_mirror_error', substr($e->getMessage(), 0, 200)); }
     exit(0);
 }
 file_put_contents(dh_var('last-tick.txt'), (string) time());
@@ -53,6 +58,17 @@ try {
             dh_mysites_incremental();
         }
     } catch (Throwable $e) { dh_state_set('mysites_inc_error', substr($e->getMessage(), 0, 200)); }
+    try {
+        if (function_exists('dh_github_mirror')) {
+            $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
+            $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
+            if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-github-mirror >/dev/null 2>&1 &');
+            } else {
+                dh_github_mirror();
+            }
+        }
+    } catch (Throwable $e) { dh_state_set('github_mirror_error', substr($e->getMessage(), 0, 200)); }
     try { dh_mysites_monthly_drill(); } catch (Throwable $e) { dh_state_set('mysites_drill_error', substr($e->getMessage(), 0, 200)); }   // monthly automated backup chain & drill report (STY-02)
     try { dh_branch_tick(); } catch (Throwable $e) { dh_state_set('branch_ops_error', substr($e->getMessage(), 0, 200)); }   // each site records its own result; never stops the queue
     dh_run_jobs();      // each job records its own error; a broken queue must not stop the weekly digest

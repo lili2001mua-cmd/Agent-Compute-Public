@@ -15,6 +15,32 @@ const DSM_STATE  = 'drive-sorkh-mirror.json';
 const DSM_POLICY = 'drive-sorkh-mirror-policy.json';
 const DSM_LOCK   = 'drive-sorkh-mirror.lock';
 const DSM_DEFAULT_DST_ROOT = '1-RP7SF0B8GlXo_x4UjTYgPDIwTlg_MJi';
+const DSM_PRIMARY_HOST = 'studio.hohedoc.ir';
+const DSM_DEFAULT_INTERVAL_SEC = 21600;   // 6 hours on Primary (Bridge 1)
+const DSM_FAILOVER_GRACE_SEC   = 7200;    // +2 hours (8h total) before Standby (Bridge 2) takes over
+const DSM_LEASE_TTL_SEC        = 600;     // 10 min active-run lease so both bridges never write concurrently
+
+function dsm_self_host(): string {
+    $dir = strtolower(basename(realpath(STUDIO_ROOT) ?: STUDIO_ROOT));
+    return in_array($dir, ['studio.hohedoc.ir', 'studio.hohe1.ir'], true) ? $dir : DSM_PRIMARY_HOST;
+}
+
+function dsm_is_primary(): bool {
+    return dsm_self_host() === DSM_PRIMARY_HOST;
+}
+
+function dsm_shared_meta(string $dstRoot): array {
+    $r = dsm_call('LILI', 'GET', '/files/' . rawurlencode($dstRoot), ['fields' => 'id,appProperties'], null, 30);
+    return is_array($r['appProperties'] ?? null) ? $r['appProperties'] : [];
+}
+
+function dsm_shared_stamp(string $dstRoot, array $props): void {
+    try {
+        dsm_call('LILI', 'PATCH', '/files/' . rawurlencode($dstRoot), ['fields' => 'id'], ['appProperties' => $props], 30);
+    } catch (Throwable $e) {
+        studio_log('drive-sorkh-mirror', 'stamp warn: ' . substr($e->getMessage(), 0, 160));
+    }
+}
 
 function dsm_load(): array {
     $s = @json_decode((string) @file_get_contents(studio_var(DSM_STATE)), true);
@@ -428,6 +454,11 @@ function drive_sorkh_mirror_step(int $budget): array {
         }
         $t0 = time();
         $lastSave = $t0;
+        $dstRoot = (string) ($s['dst_root'] ?? DSM_DEFAULT_DST_ROOT);
+        if (($t0 - (int) ($s['_lease_stamped'] ?? 0)) >= 180) {
+            dsm_shared_stamp($dstRoot, ['dsm_host' => dsm_self_host(), 'dsm_lease_at' => (string) $t0]);
+            $s['_lease_stamped'] = $t0;
+        }
         while (time() - $t0 < $budget) {
             if ($s['stage'] === 'indexing') {
                 if (!dsm_index_one($s)) {
@@ -439,8 +470,14 @@ function drive_sorkh_mirror_step(int $budget): array {
                 if (!dsm_copy_step($s)) {
                     $s['stage'] = 'done';
                     $s['finished'] = gmdate('c');
-                    // Trim temporary name lookup tables once done to keep state compact.
-                    unset($s['dst_folder_names'], $s['dst_file_names']);
+                    $nowTs = time();
+                    unset($s['dst_folder_names'], $s['dst_file_names'], $s['_lease_stamped']);
+                    dsm_shared_stamp($dstRoot, [
+                        'dsm_host'     => dsm_self_host(),
+                        'dsm_done_at'  => (string) $nowTs,
+                        'dsm_lease_at' => '0',
+                        'dsm_files'    => (string) (($s['copied'] ?? 0) + ($s['skipped'] ?? 0)),
+                    ]);
                     dsm_save($s);
                     studio_log('drive-sorkh-mirror', 'DONE ' . json_encode(dsm_summary($s)));
                     break;
@@ -466,17 +503,52 @@ function job_drive_sorkh_mirror_step(array $a): array {
     return drive_sorkh_mirror_step($budget);
 }
 
-// Called by tick.php: automatically starts an incremental sync when policy is enabled and interval elapsed.
+// Called by tick.php on BOTH studio.hohedoc.ir (Primary) and studio.hohe1.ir (Standby).
+// Uses shared appProperties on LILI/Mirror-Drive-Sorkh so only one bridge runs at a time,
+// and Bridge 2 automatically takes over if Bridge 1 misses the 6h + 2h failover window.
 function drive_sorkh_mirror_cron(): void {
     $pol = @json_decode((string) @file_get_contents(studio_var(DSM_POLICY)), true);
-    if (!is_array($pol) || empty($pol['enabled'])) return;
+    if (!is_array($pol)) {
+        // Default active-standby policy on both bridges (zero manual seeding required on Bridge 2).
+        $pol = ['enabled' => true, 'interval_sec' => DSM_DEFAULT_INTERVAL_SEC, 'dst_root' => DSM_DEFAULT_DST_ROOT];
+    }
+    if (empty($pol['enabled'])) return;
     $s = dsm_load();
     $stage = (string) ($s['stage'] ?? 'none');
     if (in_array($stage, ['indexing', 'copying'], true)) return;
-    $interval = max(3600, (int) ($pol['interval_sec'] ?? 86400));
-    $fin = strtotime((string) ($s['finished'] ?? '')) ?: 0;
-    if ($stage === 'done' && $fin > 0 && (time() - $fin) < $interval) return;
-    job_drive_sorkh_mirror_start(['dst_root' => (string) ($pol['dst_root'] ?? DSM_DEFAULT_DST_ROOT)]);
+
+    // Poll shared Drive metadata at most once every 5 minutes to keep tick.php lightweight.
+    $probeFile = studio_var('drive-sorkh-mirror-probe.json');
+    $probe = @json_decode((string) @file_get_contents($probeFile), true);
+    $now = time();
+    if (is_array($probe) && ($now - (int) ($probe['at'] ?? 0)) < 300) return;
+
+    $dstRoot = (string) ($pol['dst_root'] ?? DSM_DEFAULT_DST_ROOT);
+    $interval = max(3600, (int) ($pol['interval_sec'] ?? DSM_DEFAULT_INTERVAL_SEC));
+    $isPrimary = dsm_is_primary();
+    $dueAfter = $isPrimary ? $interval : ($interval + DSM_FAILOVER_GRACE_SEC);
+
+    $meta = dsm_shared_meta($dstRoot);
+    $doneAt = (int) ($meta['dsm_done_at'] ?? 0);
+    if ($doneAt <= 0 && $stage === 'done') {
+        $doneAt = strtotime((string) ($s['finished'] ?? '')) ?: 0;
+        if ($doneAt > 0) {
+            dsm_shared_stamp($dstRoot, ['dsm_host' => dsm_self_host(), 'dsm_done_at' => (string) $doneAt, 'dsm_lease_at' => '0']);
+        }
+    }
+    $leaseAt = (int) ($meta['dsm_lease_at'] ?? 0);
+    $leaseHost = (string) ($meta['dsm_host'] ?? '');
+    da_write($probeFile, ['at' => $now, 'host' => dsm_self_host(), 'primary' => $isPrimary, 'done_at' => $doneAt, 'lease_at' => $leaseAt, 'lease_host' => $leaseHost]);
+
+    // Respect active lease held by the peer bridge.
+    if ($leaseAt > 0 && ($now - $leaseAt) < DSM_LEASE_TTL_SEC && $leaseHost !== '' && $leaseHost !== dsm_self_host()) {
+        return;
+    }
+    if ($doneAt > 0 && ($now - $doneAt) < $dueAfter) return;
+
+    studio_log('drive-sorkh-mirror', ($isPrimary ? 'primary' : 'standby-takeover') . ' triggering incremental sync');
+    dsm_shared_stamp($dstRoot, ['dsm_host' => dsm_self_host(), 'dsm_lease_at' => (string) $now]);
+    job_drive_sorkh_mirror_start(['dst_root' => $dstRoot]);
 }
 
 // Walk an account tree fresh and return counts, total bytes, SHA-256 digest of sorted "relpath|md5|size", and sample MD5s.
