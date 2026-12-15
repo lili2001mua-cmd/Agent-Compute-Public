@@ -54,11 +54,10 @@ function dsm_call(string $acc, string $method, string $path, array $query = [], 
     return is_array($r) ? $r : [];
 }
 
-// Execute up to N files.copy requests in parallel via curl_multi for high throughput within safe Google limits.
+// Copy files sequentially via studio_http (shared PHP on studio.hohedoc.ir disables curl_multi_*).
 function dsm_copy_batch(string $dstAcc, array $items): array {
     $tok = dsm_token($dstAcc);
-    $mh = curl_multi_init();
-    $handles = [];
+    $results = [];
     foreach ($items as $idx => $it) {
         $url = DRIVE_API . '/files/' . rawurlencode($it['id']) . '/copy?' . http_build_query([
             'fields' => 'id,size,md5Checksum',
@@ -72,38 +71,12 @@ function dsm_copy_batch(string $dstAcc, array $items): array {
             'appProperties' => $appProps,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CUSTOMREQUEST  => 'POST',
-            CURLOPT_HTTPHEADER     => [
-                'Authorization: Bearer ' . $tok,
-                'Content-Type: application/json; charset=UTF-8',
-            ],
-            CURLOPT_POSTFIELDS     => $payload,
-            CURLOPT_TIMEOUT        => 180,
-            CURLOPT_USERAGENT      => 'studio-host-sorkh-mirror',
-        ]);
-        curl_multi_add_handle($mh, $ch);
-        $handles[$idx] = $ch;
+        [$code, $data] = studio_http('POST', $url, [
+            'Authorization: Bearer ' . $tok,
+            'Content-Type: application/json; charset=UTF-8',
+        ], $payload, 180);
+        $results[$idx] = ['code' => $code, 'data' => $data, 'err' => $code === 0 ? 'network error' : ''];
     }
-
-    do {
-        $status = curl_multi_exec($mh, $active);
-        if ($active) curl_multi_select($mh, 1.0);
-    } while ($active && $status === CURLM_OK);
-
-    $results = [];
-    foreach ($handles as $idx => $ch) {
-        $raw = curl_multi_getcontent($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        $data = json_decode((string) $raw, true);
-        $results[$idx] = ['code' => $code, 'data' => is_array($data) ? $data : $raw, 'err' => $err];
-        curl_multi_remove_handle($mh, $ch);
-        curl_close($ch);
-    }
-    curl_multi_close($mh);
     return $results;
 }
 
