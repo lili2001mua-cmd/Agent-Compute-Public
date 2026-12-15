@@ -11,7 +11,7 @@ function apps_secrets(): array {
     static $s = null;
     if ($s === null) {
         $s = [];
-        foreach ([APPS_ROOT . '/secrets.php', APPS_ROOT . '/secrets-extra.php'] as $p) {
+        foreach ([APPS_ROOT . '/secrets.php', APPS_ROOT . '/secrets-extra.php', APPS_ROOT . '/secrets-extra-vault.php'] as $p) {
             if (is_file($p)) {
                 $part = include $p;
                 if (is_array($part)) $s = array_merge($s, array_filter($part, fn($v) => $v !== '' && $v !== null));

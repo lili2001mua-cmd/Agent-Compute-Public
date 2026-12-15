@@ -4,6 +4,7 @@
 // then cleans expired outputs. CLI only.
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require __DIR__ . '/jobs.php';
+hv_sync(APPS_ROOT, ['GH_TOKEN' => 'gh-write-host.php']);   // holding-vault -> ../secrets-extra-vault.php
 set_time_limit(0);
 ini_set('memory_limit', '512M');
 file_put_contents(apps_var('last-tick.txt'), (string) time());

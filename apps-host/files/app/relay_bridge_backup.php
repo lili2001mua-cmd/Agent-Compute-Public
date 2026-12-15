@@ -27,20 +27,20 @@ function rbb_self_host(): string {
 }
 
 function rbb_gh_token(): string {
+    $tok = apps_secret('GH_TOKEN');
+    if ($tok !== '') return $tok;
     $vdir = function_exists('hv_vault_dir') ? hv_vault_dir(APPS_ROOT) : null;
     if ($vdir !== null) {
         if (function_exists('hv_app_refresh_if_needed')) {
             try { hv_app_refresh_if_needed($vdir); } catch (Throwable $e) {}
         }
-        $p = $vdir . '/gh-token.secret';
+        $p = $vdir . '/gh-write-host.php';
         if (is_file($p)) {
-            $t = trim((string) @file_get_contents($p));
-            if ($t !== '') return $t;
+            $v = include $p;
+            if (is_string($v) && trim($v) !== '') return trim($v);
         }
     }
-    $fallback = apps_secret('GH_TOKEN');
-    if ($fallback !== '') return $fallback;
-    throw new RuntimeException('missing holding-vault/gh-token.secret for bridge repo');
+    throw new RuntimeException('missing GH_TOKEN (waiting for tick.php hv_sync)');
 }
 
 function rbb_gh_req(string $method, string $path, string $tok, ?array $json = null): array {
