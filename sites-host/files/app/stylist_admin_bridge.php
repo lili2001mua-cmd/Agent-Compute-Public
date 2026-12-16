@@ -930,7 +930,14 @@ function stylist_admin_sync_portal_shell(): array {
     if ($ak === '' || $sk === '') {
         return ['synced' => false, 'reason' => 'no_s3_creds'];
     }
-    $targets = ['launch/index.html', 'offline/index.html', 'sw.js'];
+    $targets = [
+        'launch/index.html',
+        'offline/index.html',
+        'sw.js',
+        'js/device-lock.js',
+        'assets/lock-mirror.jpg',
+        'windows/index.html',
+    ];
     $statePath = dh_var('portal-shell-synced.json');
     $prev = stylist_admin_read_json($statePath, []);
     $lastAt = (int) ($prev['checked_at'] ?? 0);
