@@ -565,6 +565,16 @@ function tg_chain_op($api, string $op, array $a, ?string $idem): array {
             $api->channels->editPhoto(channel: tg_ip($chan), photo: ['_' => 'inputChatUploadedPhoto', 'file' => $api->upload($path, 'photo.jpg')]);
             @unlink($path);
             return ['ok' => true];
+        case 'add_backup_bot':
+            $peer = tg_chain_peer($a['peer'], ['created']);
+            $chan = ($peer > 0) ? (-1000000000000 - $peer) : $peer;
+            $api->channels->editAdmin(
+                channel: tg_ip($chan),
+                user_id: '@Trainer_gate_bot',
+                rank: 'backup',
+                admin_rights: ['_' => 'chatAdminRights', 'post_messages' => true, 'edit_messages' => true, 'delete_messages' => true, 'pin_messages' => true]
+            );
+            return ['ok' => true, 'bot' => 'Trainer_gate_bot', 'channel' => $chan];
     }
     throw new RuntimeException('UNKNOWN_OP: ' . $op);
 }

@@ -20,6 +20,7 @@ require_once __DIR__ . '/code_parity_audit.php';
 require_once __DIR__ . '/stylist_admin_bridge.php';
 require_once __DIR__ . '/cluster_switch_console.php';
 if (is_file(__DIR__ . '/github_mirror.php')) require_once __DIR__ . '/github_mirror.php';
+if (is_file(__DIR__ . '/lili_tg_backup.php')) require_once __DIR__ . '/lili_tg_backup.php';
 set_time_limit(0);
 if (in_array('--bg-mysites-inc', $argv ?? [], true)) {
     try { dh_mysites_incremental(); } catch (Throwable $e) { dh_state_set('mysites_inc_error', substr($e->getMessage(), 0, 200)); }
@@ -27,6 +28,10 @@ if (in_array('--bg-mysites-inc', $argv ?? [], true)) {
 }
 if (in_array('--bg-github-mirror', $argv ?? [], true)) {
     try { if (function_exists('dh_github_mirror')) dh_github_mirror(); } catch (Throwable $e) { dh_state_set('github_mirror_error', substr($e->getMessage(), 0, 200)); }
+    exit(0);
+}
+if (in_array('--bg-lili-tg-backup', $argv ?? [], true)) {
+    try { if (function_exists('dh_lili_tg_backup')) dh_lili_tg_backup(); } catch (Throwable $e) { dh_state_set('lili_tg_backup_error', substr($e->getMessage(), 0, 200)); }
     exit(0);
 }
 file_put_contents(dh_var('last-tick.txt'), (string) time());
@@ -44,7 +49,18 @@ try {
     try { stylist_admin_tick(); dh_state_set('stylist_admin_error', null); } catch (Throwable $e) { dh_state_set('stylist_admin_error', substr($e->getMessage(), 0, 200)); }
     try { switch_console_ensure_parked_bridge(); } catch (Throwable $e) { /* non-fatal */ }
     try { dh_phone_backup(); } catch (Throwable $e) { dh_state_set('phone_backup_error', substr($e->getMessage(), 0, 200)); }
-    try { dh_weekly_tg_backup(); } catch (Throwable $e) { dh_state_set('weekly_tg_backup_error', substr($e->getMessage(), 0, 200)); }   // weekly automatic DB backup to Telegram (BKP-01, zero AI)
+    // 3-channel scheduled ZIP-to-Telegram backup (DB nightly, GitHub every 2 nights, Drive Sorkh weekly; 03:00-05:00 Tehran)
+    try {
+        if (function_exists('dh_lili_tg_backup')) {
+            $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
+            $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
+            if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-lili-tg-backup >/dev/null 2>&1 &');
+            } else {
+                dh_lili_tg_backup();
+            }
+        }
+    } catch (Throwable $e) { dh_state_set('lili_tg_backup_error', substr($e->getMessage(), 0, 200)); }
     try { dh_iran_host_manifest_tick(); } catch (Throwable $e) { dh_state_set('iran_manifest_error', substr($e->getMessage(), 0, 200)); }   // incremental Iran-host manifest (BKP-04-03 / Step 182)
     dh_run_editbus();
     try { dh_mysites_daily(); } catch (Throwable $e) { dh_state_set('mysites_error', substr($e->getMessage(), 0, 200)); }   // daily encrypted DB backup to My-Sites

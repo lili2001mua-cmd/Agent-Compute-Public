@@ -26,8 +26,9 @@ const DOOR_VALID_ACTIONS = [
     'bazaar_status' => 1, 'bazaar_publish' => 1,
     'da_status' => 1, 'da_job' => 1, 'da_result' => 1,
     'de_sync_status' => 1, 'mirror_hash_parity' => 1, 'db_parity_status' => 1, 'code_parity_status' => 1,
+    'lili_tg_backup_status' => 1, 'lili_tg_backup_run' => 1,
 ];
-const DOOR_WRITE_ACTIONS = ['deploy' => 1, 'delete' => 1, 'migrate' => 1, 'da_job' => 1, 'portal_sync' => 1, 'vault_seed' => 1, 'bazaar_publish' => 1];
+const DOOR_WRITE_ACTIONS = ['deploy' => 1, 'delete' => 1, 'migrate' => 1, 'da_job' => 1, 'portal_sync' => 1, 'vault_seed' => 1, 'bazaar_publish' => 1, 'lili_tg_backup_run' => 1];
 
 function door_be64(int $n): string {
     return pack('J', $n);
@@ -254,6 +255,21 @@ function door_dispatch(array $req, string $id): array {
     if ($action === 'code_parity_status') {
         door_log("$id actor=$actor code_parity_status");
         return [200, code_parity_status_snapshot()];
+    }
+    if ($action === 'lili_tg_backup_status') {
+        door_log("$id actor=$actor lili_tg_backup_status");
+        $st = @json_decode((string) @file_get_contents(dh_var('lili-tg-backup-state.json')), true);
+        $ck = @json_decode((string) @file_get_contents(dh_var('lili-tg-sorkh.ckpt.json')), true);
+        $ckSummary = is_array($ck) ? ['week' => $ck['week'] ?? '', 'index' => $ck['index'] ?? 0, 'total_files' => $ck['total_files'] ?? 0, 'part' => $ck['part'] ?? 0, 'sent_files' => $ck['sent_files'] ?? 0] : null;
+        return [200, ['ok' => true, 'state' => is_array($st) ? $st : ['ready' => false], 'sorkh_ckpt' => $ckSummary]];
+    }
+    if ($action === 'lili_tg_backup_run') {
+        $targets = is_array($req['targets'] ?? null) ? array_values(array_intersect($req['targets'], ['db', 'github', 'sorkh', 'all'])) : ['db', 'github', 'sorkh'];
+        if (!$targets) $targets = ['db', 'github', 'sorkh'];
+        $trig = ['targets' => $targets, 'at' => time(), 'reason' => (string) ($req['reason'] ?? 'اجرای فوریِ نخستین بکاپ (بی هوشِ مصنوعی)')];
+        @file_put_contents(dh_var('lili-tg-backup-trigger.json'), json_encode($trig, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+        door_log("$id actor=$actor lili_tg_backup_run targets=" . implode(',', $targets));
+        return [200, ['ok' => true, 'queued' => true, 'targets' => $targets]];
     }
     if ($action === 'portal_sync') {
         require_once __DIR__ . '/stylist_admin_bridge.php';
