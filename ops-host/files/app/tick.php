@@ -6,6 +6,14 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/vault-sync.php';
 hv_sync(OPS_ROOT, ['OPS_GITHUB_TOKEN' => 'gh-write-host.php']);   // before the first ops_secret() call
+// Self-heal sibling tg.<domain> vault if stuck on an older vault-sync.php (breaks 401/deploy deadlock)
+$tgSib = dirname(OPS_ROOT) . '/tg.' . preg_replace('/^ops\./', '', basename(OPS_ROOT));
+if (is_dir($tgSib)) {
+    $tgVj = @json_decode((string) @file_get_contents($tgSib . '/var/vault.json'), true);
+    if (($tgVj['state'] ?? '') !== 'ok' || (time() - (int) ($tgVj['at'] ?? 0)) > 2700) {
+        hv_sync($tgSib, ['TG_GITHUB_TOKEN' => 'gh-write-host.php']);
+    }
+}
 file_put_contents(ops_var('last-tick.txt'), (string) time());
 file_put_contents(ops_var('cli-bot.json'), json_encode(ops_bot_token() !== ''));
 $tlock = fopen(ops_var('beats.lock'), 'c');

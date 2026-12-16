@@ -549,6 +549,14 @@ function tg_chain_op($api, string $op, array $a, ?string $idem): array {
             catch (\danog\MadelineProto\RPCErrorException $e) { if ($e->rpc !== 'CHAT_NOT_MODIFIED') throw $e; }
             $c = tg_chain_chats(); $c['chats'][(string) $peer]['title'] = $title; tg_chain_save($c);
             return ['ok' => true, 'title' => $title];
+        case 'edit_about':
+            $peer = tg_chain_peer($a['peer'], TG_CHAIN_KINDS_WRITE);
+            $chan = ($peer > 0) ? (-1000000000000 - $peer) : $peer;
+            tg_rate('edit_hour');
+            $about = mb_substr((string) ($a['about'] ?? ''), 0, 255);
+            try { $api->messages->editChatAbout(peer: tg_ip($chan), about: $about); }
+            catch (\danog\MadelineProto\RPCErrorException $e) { if ($e->rpc !== 'CHAT_ABOUT_NOT_MODIFIED') throw $e; }
+            return ['ok' => true, 'about' => $about];
         case 'edit_photo':
             $peer = tg_chain_peer($a['peer'], TG_CHAIN_KINDS_WRITE);
             $chan = ($peer > 0) ? (-1000000000000 - $peer) : $peer;
