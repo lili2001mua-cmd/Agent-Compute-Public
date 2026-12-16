@@ -7,7 +7,8 @@ require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/vault-sync.php';
 hv_sync(OPS_ROOT, ['OPS_GITHUB_TOKEN' => 'gh-write-host.php']);   // before the first ops_secret() call
 // Self-heal sibling tg.<domain> vault if stuck on an older vault-sync.php (breaks 401/deploy deadlock)
-$tgSib = dirname(OPS_ROOT) . '/tg.' . preg_replace('/^ops\./', '', basename(OPS_ROOT));
+$opsReal = realpath(OPS_ROOT) ?: OPS_ROOT;
+$tgSib = dirname($opsReal) . '/tg.' . preg_replace('/^ops\./', '', basename($opsReal));
 if (is_dir($tgSib)) {
     $tgVj = @json_decode((string) @file_get_contents($tgSib . '/var/vault.json'), true);
     if (($tgVj['state'] ?? '') !== 'ok' || (time() - (int) ($tgVj['at'] ?? 0)) > 2700) {
