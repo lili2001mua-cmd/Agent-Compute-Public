@@ -20,6 +20,7 @@ const LTB_PRIMARY_HOST  = 'sites.hohedoc.ir';
 const LTB_WIN_START_HM  = 300;  // 03:00 Asia/Tehran
 const LTB_WIN_END_HM    = 500;  // 05:00 Asia/Tehran
 const LTB_STANDBY_HM    = 415;  // 04:15 Asia/Tehran Standby takeover if Primary missed
+const LTB_KEEP_VERSIONS = 2;    // Keep ONLY the last 2 complete backup versions per channel; prune older automatically
 
 function ltb_self_host(): string {
     $root = (string) (realpath(DH_ROOT) ?: DH_ROOT);
@@ -44,6 +45,7 @@ function ltb_tehran_info(int $t): array {
 
 function ltb_state_path(): string { return dh_var('lili-tg-backup-state.json'); }
 function ltb_trigger_path(): string { return dh_var('lili-tg-backup-trigger.json'); }
+function ltb_history_path(): string { return dh_var('lili-tg-backup-history.json'); }
 
 function ltb_load_state(): array {
     $s = @json_decode((string) @file_get_contents(ltb_state_path()), true);
@@ -56,6 +58,97 @@ function ltb_save_state(array $st): void {
     @chmod($p . '.tmp', 0600);
     @rename($p . '.tmp', $p);
     dh_state_set('lili_tg_backup', $st);
+}
+
+function ltb_load_history(): array {
+    $h = @json_decode((string) @file_get_contents(ltb_history_path()), true);
+    if (!is_array($h)) $h = [];
+    foreach (['db', 'github', 'sorkh'] as $k) {
+        if (!isset($h[$k]) || !is_array($h[$k])) $h[$k] = [];
+    }
+    return $h;
+}
+
+function ltb_save_history(array $h): void {
+    $p = ltb_history_path();
+    @file_put_contents($p . '.tmp', json_encode($h, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT), LOCK_EX);
+    @chmod($p . '.tmp', 0600);
+    @rename($p . '.tmp', $p);
+}
+
+/** Delete one Telegram message by chat_id + message_id (handles 429 and ignores already-deleted). */
+function ltb_delete_msg(string $chatId, int $msgId): array {
+    if ($msgId <= 0) return [true, 'skip'];
+    $token = pb_bot_token();
+    if ($token === '') return [false, 'bot token missing'];
+    for ($try = 1; $try <= 3; $try++) {
+        $ch = curl_init(PB_TG_API . '/bot' . $token . '/deleteMessage');
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 30,
+            CURLOPT_POSTFIELDS     => ['chat_id' => $chatId, 'message_id' => $msgId],
+        ]);
+        $raw = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $j = is_string($raw) ? json_decode($raw, true) : null;
+        if ($code === 200 && !empty($j['ok'])) return [true, 'deleted'];
+        $desc = (string) ($j['description'] ?? '');
+        if ($code === 400 && (stripos($desc, 'not found') !== false || stripos($desc, 'already deleted') !== false)) {
+            return [true, 'already_gone'];
+        }
+        if ($code === 429) {
+            sleep(max(2, min(30, (int) ($j['parameters']['retry_after'] ?? 5))));
+            continue;
+        }
+        if ($code >= 500) { sleep(2 * $try); continue; }
+        return [false, "delete $msgId HTTP $code $desc"];
+    }
+    return [false, "delete $msgId retries exhausted"];
+}
+
+/**
+ * Safety-first 2-version retention:
+ * ONLY called after a new backup finishes with state === 'ok'.
+ * Records the new version's message_ids and deletes every message of versions beyond LTB_KEEP_VERSIONS (2).
+ */
+function ltb_record_and_prune(string $channelKey, string $chatId, string $versionId, array $msgIds): array {
+    $cleanIds = array_values(array_unique(array_filter(array_map('intval', $msgIds), fn($x) => $x > 0)));
+    if (empty($cleanIds)) {
+        return ['kept_versions' => count(ltb_load_history()[$channelKey] ?? []), 'pruned_versions' => 0, 'pruned_messages' => 0, 'prune_errors' => []];
+    }
+    $hist = ltb_load_history();
+    $hist[$channelKey][] = [
+        'version_id' => $versionId,
+        'at'         => time(),
+        'chat_id'    => $chatId,
+        'msg_ids'    => $cleanIds,
+    ];
+    $prunedVersions = 0;
+    $prunedMessages = 0;
+    $pruneErrors = [];
+    while (count($hist[$channelKey]) > LTB_KEEP_VERSIONS) {
+        $old = array_shift($hist[$channelKey]);
+        $oldChat = (string) ($old['chat_id'] ?? $chatId);
+        foreach (($old['msg_ids'] ?? []) as $mid) {
+            [$ok, $why] = ltb_delete_msg($oldChat, (int) $mid);
+            if ($ok) {
+                if ($why === 'deleted') $prunedMessages++;
+            } else {
+                $pruneErrors[] = substr($why, 0, 120);
+            }
+            usleep(120000); // ~8 deletes/sec — safe under Telegram Bot API limits
+        }
+        $prunedVersions++;
+    }
+    ltb_save_history($hist);
+    return [
+        'kept_versions'   => count($hist[$channelKey]),
+        'pruned_versions' => $prunedVersions,
+        'pruned_messages' => $prunedMessages,
+        'prune_errors'    => array_slice($pruneErrors, 0, 5),
+    ];
 }
 
 /** Send one document to a Telegram channel via Bot API (with 3 retries on 429/5xx). */
@@ -237,6 +330,7 @@ function ltb_run_db(array $ti, string $reason): array {
              . "🔒 SHA-256: " . substr($sha, 0, 16) . "…\n"
              . "⚙️ " . $reason . " · " . ltb_self_host();
         [$ok, $meta] = ltb_send_possibly_split(LTB_CHAT_DB, $zipPath, $name, $cap);
+        $retention = $ok ? ltb_record_and_prune('db', LTB_CHAT_DB, $ti['slug'], $meta['msg_ids'] ?? []) : null;
         return [
             'state'      => $ok ? 'ok' : 'failed',
             'at'         => time(),
@@ -249,6 +343,7 @@ function ltb_run_db(array $ti, string $reason): array {
             'parts'      => $meta['parts'] ?? 0,
             'sha256'     => $sha,
             'msg_ids'    => $meta['msg_ids'] ?? [],
+            'retention'  => $retention,
             'error'      => $meta['error'] ?? null,
         ];
     } finally {
@@ -269,6 +364,7 @@ function ltb_run_github(array $ti, string $reason): array {
     $totalBytes = 0;
     $totalParts = 0;
     $summaryLines = [];
+    $allMsgIds = [];
     $errors = [];
 
     foreach ($files as $f) {
@@ -297,6 +393,7 @@ function ltb_run_github(array $ti, string $reason): array {
                  . "🕒 " . $ti['jalali'] . " تهران · SHA-256: " . substr($sha, 0, 12) . "…";
             [$ok, $meta] = ltb_send_possibly_split(LTB_CHAT_GITHUB, $zipPath, $zName, $cap);
             @unlink($zipPath);
+            foreach (($meta['msg_ids'] ?? []) as $mid) $allMsgIds[] = (int) $mid;
             if ($ok) {
                 $sentRepos++;
                 $totalBytes += $zBytes;
@@ -318,7 +415,10 @@ function ltb_run_github(array $ti, string $reason): array {
              . "⚙️ $reason · " . ltb_self_host() . "\n\n"
              . implode("\n", $summaryLines);
     if ($errors) $sumText .= "\n\n⛔ خطاها:\n• " . implode("\n• ", array_slice($errors, 0, 5));
-    ltb_send_msg(LTB_CHAT_GITHUB, $sumText);
+    [$sumOk, $sumMid] = ltb_send_msg(LTB_CHAT_GITHUB, $sumText);
+    if ($sumOk && is_int($sumMid) && $sumMid > 0) $allMsgIds[] = $sumMid;
+
+    $retention = $okAll ? ltb_record_and_prune('github', LTB_CHAT_GITHUB, $ti['slug'], $allMsgIds) : null;
 
     return [
         'state'       => $okAll ? 'ok' : 'failed',
@@ -330,6 +430,8 @@ function ltb_run_github(array $ti, string $reason): array {
         'repos'       => $sentRepos,
         'parts'       => $totalParts,
         'bytes'       => $totalBytes,
+        'msg_count'   => count($allMsgIds),
+        'retention'   => $retention,
         'errors'      => array_slice($errors, 0, 10),
     ];
 }
@@ -374,6 +476,7 @@ function ltb_run_sorkh(array $ti, string $reason): array {
             'part'        => 0,
             'sent_bytes'  => 0,
             'sent_files'  => 0,
+            'msg_ids'     => [],
             'errors'      => [],
             'files'       => $files,
         ];
@@ -386,6 +489,7 @@ function ltb_run_sorkh(array $ti, string $reason): array {
     $part = (int) $ckpt['part'];
     $sentBytes = (int) $ckpt['sent_bytes'];
     $sentFiles = (int) $ckpt['sent_files'];
+    $allMsgIds = is_array($ckpt['msg_ids'] ?? null) ? array_map('intval', $ckpt['msg_ids']) : [];
     $errors = is_array($ckpt['errors']) ? $ckpt['errors'] : [];
 
     $zip = null;
@@ -394,7 +498,7 @@ function ltb_run_sorkh(array $ti, string $reason): array {
     $zipFiles = 0;
     $staged = [];
 
-    $flushZip = function () use (&$zip, &$zipPath, &$zipApprox, &$zipFiles, &$staged, &$part, &$sentBytes, &$sentFiles, &$errors, $ti, $totalFiles): bool {
+    $flushZip = function () use (&$zip, &$zipPath, &$zipApprox, &$zipFiles, &$staged, &$part, &$sentBytes, &$sentFiles, &$allMsgIds, &$errors, $ti, $totalFiles): bool {
         if ($zip === null || $zipFiles === 0) return true;
         $zip->close();
         $zip = null;
@@ -410,6 +514,7 @@ function ltb_run_sorkh(array $ti, string $reason): array {
              . "🔒 SHA-256: " . substr($sha, 0, 12) . "…";
         [$ok, $meta] = ltb_send_possibly_split(LTB_CHAT_SORKH, $zipPath, $zName, $cap);
         @unlink($zipPath);
+        foreach (($meta['msg_ids'] ?? []) as $mid) $allMsgIds[] = (int) $mid;
         if (!$ok) {
             $errors[] = "part $part: " . ($meta['error'] ?? 'send failed');
             return false;
@@ -422,11 +527,12 @@ function ltb_run_sorkh(array $ti, string $reason): array {
         return true;
     };
 
-    $saveCkpt = function () use ($ckptFile, &$ckpt, &$idx, &$part, &$sentBytes, &$sentFiles, &$errors): void {
+    $saveCkpt = function () use ($ckptFile, &$ckpt, &$idx, &$part, &$sentBytes, &$sentFiles, &$allMsgIds, &$errors): void {
         $ckpt['index'] = $idx;
         $ckpt['part'] = $part;
         $ckpt['sent_bytes'] = $sentBytes;
         $ckpt['sent_files'] = $sentFiles;
+        $ckpt['msg_ids'] = $allMsgIds;
         $ckpt['errors'] = array_slice($errors, 0, 20);
         @file_put_contents($ckptFile . '.tmp', json_encode($ckpt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
         @rename($ckptFile . '.tmp', $ckptFile);
@@ -484,6 +590,7 @@ function ltb_run_sorkh(array $ti, string $reason): array {
             $cap = "☁️ بکاپِ درایوِ لیلیوم سرخ — فایلِ بزرگ (پارت $part)\n📄 " . $f['rel'];
             [$ok, $meta] = ltb_send_possibly_split(LTB_CHAT_SORKH, $singleZip, $zName, $cap);
             @unlink($singleZip);
+            foreach (($meta['msg_ids'] ?? []) as $mid) $allMsgIds[] = (int) $mid;
             if ($ok) {
                 $sentBytes += $zBytes;
                 $sentFiles++;
@@ -531,7 +638,10 @@ function ltb_run_sorkh(array $ti, string $reason): array {
              . "🕒 " . $ti['jalali'] . " تهران · $sentFiles از $totalFiles فایل · $part پارتِ زیپ · " . pb_size($sentBytes) . "\n"
              . "⚙️ $reason · " . ltb_self_host();
     if ($errors) $sumText .= "\n\n⛔ خطاها:\n• " . implode("\n• ", array_slice($errors, 0, 5));
-    ltb_send_msg(LTB_CHAT_SORKH, $sumText);
+    [$sumOk, $sumMid] = ltb_send_msg(LTB_CHAT_SORKH, $sumText);
+    if ($sumOk && is_int($sumMid) && $sumMid > 0) $allMsgIds[] = $sumMid;
+
+    $retention = $okAll ? ltb_record_and_prune('sorkh', LTB_CHAT_SORKH, $ti['week'], $allMsgIds) : null;
 
     return [
         'state'       => $okAll ? 'ok' : 'failed',
@@ -545,6 +655,8 @@ function ltb_run_sorkh(array $ti, string $reason): array {
         'total_files' => $totalFiles,
         'parts'       => $part,
         'bytes'       => $sentBytes,
+        'msg_count'   => count($allMsgIds),
+        'retention'   => $retention,
         'errors'      => array_slice($errors, 0, 10),
     ];
 }

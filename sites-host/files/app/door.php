@@ -260,8 +260,13 @@ function door_dispatch(array $req, string $id): array {
         door_log("$id actor=$actor lili_tg_backup_status");
         $st = @json_decode((string) @file_get_contents(dh_var('lili-tg-backup-state.json')), true);
         $ck = @json_decode((string) @file_get_contents(dh_var('lili-tg-sorkh.ckpt.json')), true);
+        $hist = @json_decode((string) @file_get_contents(dh_var('lili-tg-backup-history.json')), true);
+        $kept = [];
+        foreach (['db', 'github', 'sorkh'] as $k) {
+            $kept[$k] = is_array($hist[$k] ?? null) ? count($hist[$k]) : 0;
+        }
         $ckSummary = is_array($ck) ? ['week' => $ck['week'] ?? '', 'index' => $ck['index'] ?? 0, 'total_files' => $ck['total_files'] ?? 0, 'part' => $ck['part'] ?? 0, 'sent_files' => $ck['sent_files'] ?? 0] : null;
-        return [200, ['ok' => true, 'state' => is_array($st) ? $st : ['ready' => false], 'sorkh_ckpt' => $ckSummary]];
+        return [200, ['ok' => true, 'keep_versions' => 2, 'kept_versions' => $kept, 'state' => is_array($st) ? $st : ['ready' => false], 'sorkh_ckpt' => $ckSummary]];
     }
     if ($action === 'lili_tg_backup_run') {
         $targets = is_array($req['targets'] ?? null) ? array_values(array_intersect($req['targets'], ['db', 'github', 'sorkh', 'all'])) : ['db', 'github', 'sorkh'];
