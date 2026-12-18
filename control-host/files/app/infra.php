@@ -34,7 +34,7 @@ function infra_format_schedule_fa(string $cronUtc, string $tehranHint = ''): str
     return "کرون UTC: {$c}";
 }
 
-/** Map routine.hohedoc.ir runs.json state to normalized status (success|failure|running|never). */
+/** Map routine.hohedoc.ir runs.json state to normalized status (success|partial|manual|failure|running|never). */
 function infra_routine_last_run(string $jobId, array $runs): array {
     $best = null;
     $bestTs = -1;
@@ -51,18 +51,22 @@ function infra_routine_last_run(string $jobId, array $runs): array {
     }
     $st = (string) ($best['state'] ?? '');
     $norm = match ($st) {
-        'done'               => 'success',
-        'fired', 'running'   => 'running',
+        'done'                             => 'success',
+        'done_partial'                     => 'partial',
+        'done_manual'                      => 'manual',
+        'fired', 'running'                 => 'running',
         'missed', 'failed', 'halt', 'pack' => 'failure',
-        default              => 'never',
+        default                            => 'never',
     };
     $note = match ($st) {
-        'done'    => 'موفق' . (!empty($best['via']) ? (' · ' . $best['via']) : ''),
-        'fired'   => 'در حالِ اجرا' . (!empty($best['via']) ? (' · ' . $best['via']) : ''),
-        'pack'    => 'بستهٔ دستی ساخته شد',
-        'missed'  => 'اجرا نشد (مهلت گذشت)',
-        'unknown' => 'وضعیتِ پایان نامعلوم',
-        default   => ($st !== '' ? $st : 'ثبت نشده'),
+        'done'         => 'موفق' . (!empty($best['via']) ? (' · ' . $best['via']) : ''),
+        'done_partial' => 'ناقص' . (!empty($best['via']) ? (' · ' . $best['via']) : ''),
+        'done_manual'  => 'انجامِ دستی' . (!empty($best['via']) ? (' · ' . $best['via']) : ''),
+        'fired'        => 'در حالِ اجرا' . (!empty($best['via']) ? (' · ' . $best['via']) : ''),
+        'pack'         => 'بستهٔ دستی ساخته شد',
+        'missed'       => 'اجرا نشد (مهلت گذشت)',
+        'unknown'      => 'وضعیتِ پایان نامعلوم',
+        default        => ($st !== '' ? $st : 'ثبت نشده'),
     };
     return [
         'status' => $norm,

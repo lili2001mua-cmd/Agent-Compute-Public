@@ -68,5 +68,22 @@ t_ok(count($gv['tiers']) === 1 && count($gv['tiers'][0]['subs']) === 2, '9) Tier
 t_ok(count($gv['flows']) === 1 && $gv['flows'][0]['orchestrators'] === ['Orchestrator-Video'] && $gv['flows'][0]['banks'] === ['video-specs'],
     '10) Flows parsed cleanly with orchestrators, agents, and banks');
 
+
+// 4) Distinct status mapping for done_partial and done_manual (neither maps to success or never)
+$partialRes = infra_routine_last_run('nightly-pool', [
+    'nightly-pool-20261218-0807' => ['job' => 'nightly-pool', 'state' => 'done', 'done_at' => 1797568000, 'via' => 'acct-grok-trainer'],
+    'nightly-pool-20261218-1307' => ['job' => 'nightly-pool', 'state' => 'done_partial', 'done_at' => 1797586620, 'via' => 'acct-grok-trainer'],
+]);
+t_ok($partialRes['status'] === 'partial', '12) done_partial maps to partial (not success or never)');
+t_ok(str_contains($partialRes['note'], 'ناقص'), '13) done_partial note contains ناقص');
+
+$manualRes = infra_routine_last_run('nightly-pool', [
+    'nightly-pool-20261218-1307'        => ['job' => 'nightly-pool', 'state' => 'done', 'done_at' => 1797586620, 'via' => 'acct-grok-trainer'],
+    'nightly-pool-20261218-1946-manual' => ['job' => 'nightly-pool', 'state' => 'done_manual', 'done_at' => 1797623205, 'via' => 'grok-bot'],
+]);
+t_ok($manualRes['status'] === 'manual', '14) done_manual maps to manual (not success or never)');
+t_ok(str_contains($manualRes['note'], 'انجامِ دستی'), '15) done_manual note contains انجامِ دستی');
+t_ok($manualRes['at_utc'] === gmdate('c', 1797623205), '16) latest manual run timestamp wins over earlier scheduled run');
+
 echo "\nSummary: $pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);

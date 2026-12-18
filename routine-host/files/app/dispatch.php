@@ -134,25 +134,108 @@ function r_dispatch(array $job, string $runId, array $keys, array &$health): arr
 }
 
 // ── proof of done: the run file on the private repo's main ───────────────────────────────────────────
-// Returns 'done' | 'partial' | 'absent' | 'unknown' (read failed — never treated as "not done").
-// 'partial' = the runbook ran to its end but left open findings: it ran, so it is never reported as missed.
-function r_done_on_main(array $job, string $runId): string {
+function r_gh_get(string $repoPath, string $accept = 'application/vnd.github+json'): array {
     $tok = r_secret('GITHUB_READ_TOKEN');
-    if ($tok === '') return 'unknown';
-    $path = str_replace('{run_id}', $runId, $job['done_path']);
-    $ch = curl_init('https://api.github.com/repos/' . R_PRIVATE_REPO . '/contents/' . str_replace('%2F', '/', rawurlencode($path)) . '?ref=main');
+    if ($tok === '') return ['code' => 0, 'body' => ''];
+    $url = 'https://api.github.com/repos/' . R_PRIVATE_REPO . '/contents/' . str_replace('%2F', '/', rawurlencode($repoPath)) . '?ref=main';
+    $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_USERAGENT => 'routine-host',
-        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $tok, 'Accept: application/vnd.github.raw+json']]);
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $tok, 'Accept: ' . $accept]]);
     $b = curl_exec($ch);
     $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
-    if ($code === 404) return 'absent';
-    if ($code !== 200 || !is_string($b)) return 'unknown';
-    $j = json_decode($b, true);
-    $st = is_array($j) ? (string) ($j['status'] ?? '') : '';
-    if ($st === 'done') return 'done';
-    if ($st === 'partial') return 'partial';
-    return 'absent';
+    return ['code' => $code, 'body' => is_string($b) ? $b : ''];
+}
+
+function r_done_path_json(string $path): array {
+    $r = r_gh_get($path, 'application/vnd.github.raw+json');
+    if ($r['code'] === 404) return ['state' => 'absent', 'data' => null];
+    if ($r['code'] !== 200) return ['state' => 'unknown', 'data' => null];
+    $j = json_decode($r['body'], true);
+    if (!is_array($j)) return ['state' => 'absent', 'data' => null];
+    $st = (string) ($j['status'] ?? '');
+    if ($st === 'done') return ['state' => 'done', 'data' => $j];
+    if ($st === 'partial') return ['state' => 'partial', 'data' => $j];
+    return ['state' => 'absent', 'data' => null];
+}
+
+// Returns 'done' | 'partial' | 'absent' | 'unknown' (read failed — never treated as "not done").
+// 'partial' = the runbook ran to its end but left open findings: it ran, so it is never reported as missed.
+function r_done_on_main(array $job, string $runId): string {
+    $path = str_replace('{run_id}', $runId, $job['done_path']);
+    return r_done_path_json($path)['state'];
+}
+
+// Pure parser for an ad-hoc manual completion file (*-manual.done.json) discovered in a job's done_path dir.
+// Returns a runs.json entry array or null if the file is invalid, out-of-window (>30d), or for another dir.
+function r_parse_manual_done_entry(string $runId, array $data, array $jobsById, string $dir, int $now): ?array {
+    $st = (string) ($data['status'] ?? '');
+    if ($st !== 'done' && $st !== 'partial') return null;
+    $jobId = (string) ($data['job'] ?? '');
+    if ($jobId === '' || !isset($jobsById[$jobId])) return null;
+    $expectedDir = dirname((string) ($jobsById[$jobId]['done_path'] ?? ''));
+    if ($expectedDir === '' || $expectedDir !== $dir) return null;
+    if (!empty($data['run_id']) && (string) $data['run_id'] !== $runId) return null;
+    $doneAt = $now;
+    if (isset($data['done_at'])) {
+        if (is_int($data['done_at']) || (is_string($data['done_at']) && ctype_digit($data['done_at']))) {
+            $doneAt = (int) $data['done_at'];
+        } else {
+            $parsed = strtotime((string) $data['done_at']);
+            if ($parsed !== false && $parsed > 0) $doneAt = $parsed;
+        }
+    }
+    if ($doneAt < $now - 30 * 86400) return null;
+    $via = (is_string($data['via'] ?? null) && trim($data['via']) !== '') ? trim($data['via']) : 'manual';
+    return [
+        'job'     => $jobId,
+        'slot'    => $doneAt,
+        'done_at' => $doneAt,
+        'state'   => ($st === 'partial') ? 'done_partial' : 'done_manual',
+        'via'     => $via,
+        'manual'  => true,
+    ];
+}
+
+// Discover ad-hoc manual completion files (*-manual.done.json) committed on main without a prior host slot.
+// Throttled to once every 15 minutes; reuses GITHUB_READ_TOKEN (Contents: Read).
+function r_ingest_manual_runs(array $jobs, array &$runs, int $now): void {
+    if (r_secret('GITHUB_READ_TOKEN') === '') return;
+    $scan = r_read_json('manual-scan.json');
+    if (($scan['at'] ?? 0) > $now - 900) return;
+    $byId = [];
+    $dirs = [];
+    foreach ($jobs as $j) {
+        if (empty($j['id']) || empty($j['done_path'])) continue;
+        $byId[$j['id']] = $j;
+        $d = dirname((string) $j['done_path']);
+        if ($d !== '' && $d !== '.') $dirs[$d] = true;
+    }
+    foreach (array_keys($dirs) as $dir) {
+        $r = r_gh_get($dir, 'application/vnd.github+json');
+        if ($r['code'] !== 200) continue;
+        $entries = json_decode($r['body'], true);
+        if (!is_array($entries)) continue;
+        foreach ($entries as $entry) {
+            if (!is_array($entry) || ($entry['type'] ?? '') !== 'file') continue;
+            $name = (string) ($entry['name'] ?? '');
+            if (!preg_match('/^([a-z0-9-]+-manual(?:-[a-z0-9-]+)?).done.json$/', $name, $m)) continue;
+            $runId = $m[1];
+            if (isset($runs[$runId])) continue;
+            // Skip >31d old manual files by filename date so pruned runs are not re-fetched.
+            if (preg_match('/(20\d{6})/', $runId, $dm)) {
+                $fileTs = strtotime($dm[1] . ' 23:59:59 UTC');
+                if ($fileTs !== false && $fileTs < $now - 31 * 86400) continue;
+            }
+            $doc = r_done_path_json($dir . '/' . $name);
+            if (!is_array($doc['data'])) continue;
+            $rec = r_parse_manual_done_entry($runId, $doc['data'], $byId, $dir, $now);
+            if ($rec === null) continue;
+            $runs[$runId] = $rec;
+            r_log("manual {$runId} job={$rec['job']} state={$rec['state']} via={$rec['via']}");
+        }
+    }
+    r_write_json('manual-scan.json', ['at' => $now]);
 }
 
 // ── the tick ─────────────────────────────────────────────────────────────────────────────────────────
@@ -216,12 +299,14 @@ function r_clock_tick(?callable $only = null): void {
         if ($d === 'done') {
             $manual = $orig === 'pack';
             $r['state'] = $manual ? 'done_manual' : 'done';
+            $r['done_at'] = $now;
             r_close_packs($runId);
             if ($manual) r_notify("✅ اجرای دستیِ «{$r['job']}» انجام شد ({$runId}).");
             continue;
         }
         if ($d === 'partial') {
             $r['state'] = 'done_partial';
+            $r['done_at'] = $now;
             r_close_packs($runId);
             r_notify("🟡 روتینِ «{$r['job']}» اجرا شد ولی ناقص ماند — یافتهٔ باز دارد ({$runId}). جزئیات در دفترِ همان روتین روی main.");
             continue;
@@ -242,6 +327,9 @@ function r_clock_tick(?callable $only = null): void {
         }
     }
     unset($r);
+
+    // Pick up ad-hoc manual runs (*-manual.done.json) committed on main without a prior host slot.
+    r_ingest_manual_runs($jobs, $runs, $now);
 
     // Keep 30 days of runs.
     foreach ($runs as $id => $r) if (($r['slot'] ?? 0) < $now - 30 * 86400) unset($runs[$id]);
