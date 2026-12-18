@@ -291,12 +291,24 @@ function door_dispatch(array $req, string $id): array {
     if ($action === 'bazaar_status') {
         require_once __DIR__ . '/bazaar_publish.php';
         [$c, $r] = bazaar_status_snapshot();
+        if (empty($r['ok']) && stripos((string) ($r['error'] ?? ''), 'not found in holding-vault') !== false) {
+            $relayed = door_relay_to_primary_bridge($req, $id, $actor, 45);
+            if ($relayed !== null) {
+                [$c, $r] = $relayed;
+            }
+        }
         door_log("$id actor=$actor bazaar_status code=$c ok=" . (!empty($r['ok']) ? '1' : '0'));
         return [$c, $r];
     }
     if ($action === 'bazaar_publish') {
         require_once __DIR__ . '/bazaar_publish.php';
         [$c, $r] = bazaar_publish_release($req);
+        if (empty($r['ok']) && stripos((string) ($r['error'] ?? ''), 'not found in holding-vault') !== false) {
+            $relayed = door_relay_to_primary_bridge($req, $id, $actor, 240);
+            if ($relayed !== null) {
+                [$c, $r] = $relayed;
+            }
+        }
         door_log("$id actor=$actor bazaar_publish code=$c ok=" . (!empty($r['ok']) ? '1' : '0') . ' dry=' . (!empty($req['dry_run']) ? '1' : '0'));
         return [$c, $r];
     }
@@ -468,6 +480,39 @@ function door_dispatch(array $req, string $id): array {
 }
 
 /** One HTTP call to public_html/door.php. GET = readiness probe · POST = sealed request. */
+/** Relay a sealed door request from secondary bridge (sites.hohedoc.ir) to primary Iran bridge (sites.hohe1.ir) when a vault secret lives only on hohe1.ir. Anti-loop protected. */
+function door_relay_to_primary_bridge(array $req, string $id, string $actor, int $timeout = 60): ?array {
+    $host = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
+    if ($host === 'sites.hohe1.ir' || !empty($req['_relayed'])) {
+        return null;
+    }
+    $keys = door_keys();
+    if (!$keys) return null;
+    $fwdReq = $req;
+    $fwdReq['_relayed'] = 1;
+    $fwdId = bin2hex(random_bytes(16));
+    $pt = json_encode($fwdReq, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if (!is_string($pt)) return null;
+    $env = door_seal($keys, 'req', $fwdId, $pt, time() + max(60, $timeout));
+    $body = json_encode($env, JSON_UNESCAPED_SLASHES);
+    if (!is_string($body)) return null;
+
+    [$code, $raw] = dh_http('POST', 'https://sites.hohe1.ir/door.php', ['Content-Type: application/json'], $body, $timeout);
+    if ($code <= 0 || !is_string($raw) || $raw === '') {
+        door_log("$id actor=$actor relay_hohe1 failed http=$code");
+        return null;
+    }
+    $resEnv = json_decode($raw, true);
+    if (!is_array($resEnv)) return null;
+    $resPt = door_open($keys, $resEnv, 'res');
+    if ($resPt === null) return null;
+    $resData = json_decode($resPt, true);
+    if (!is_array($resData)) return null;
+    $resData['_relayed_via'] = 'sites.hohe1.ir';
+    door_log("$id actor=$actor relay_hohe1 ok http=$code");
+    return [$code, $resData];
+}
+
 function door_handle(string $method, string $body): array {
     $keys = door_keys();
     if ($method === 'GET') {
