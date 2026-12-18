@@ -1063,12 +1063,77 @@ function stylist_admin_sync_portal_endpoints(bool $allowWeb = false): array {
     return ['synced' => ($s3Ok || $localMirrored), 's3' => $s3Ok, 'local' => $localMirrored];
 }
 
+/** CLI-only: mirror allowlisted vault files from sibling/account holding-vault into DH_ROOT/holding-vault (chmod 0600) so web PHP inside open_basedir can read them safely without exposing secrets. */
+function stylist_admin_mirror_local_vault(): array {
+    if (PHP_SAPI !== 'cli' || !defined('DH_ROOT')) {
+        return ['mirrored' => 0, 'reason' => 'not_cli'];
+    }
+    $localVault = rtrim((string) DH_ROOT, '/') . '/holding-vault';
+    if (!is_dir($localVault)) @mkdir($localVault, 0700, true);
+    if (!is_dir($localVault)) {
+        return ['mirrored' => 0, 'reason' => 'mkdir_failed'];
+    }
+    $allow = [
+        'cafebazaar-pishkhan.secret',
+        'arvan-s3-stylistcrm.php',
+        'stylistcrm-endpoints-priv.pem',
+        'switch-console-auth.php',
+    ];
+    $srcDirs = [];
+    if (function_exists('da_vault_dir') && da_vault_dir()) {
+        $srcDirs[] = rtrim((string) da_vault_dir(), '/');
+    }
+    if (function_exists('hv_vault_dir') && hv_vault_dir()) {
+        $srcDirs[] = rtrim((string) hv_vault_dir(), '/');
+    }
+    $domainsDir = dirname((string) DH_ROOT);
+    foreach (glob($domainsDir . '/*/holding-vault') ?: [] as $d) {
+        if (is_dir($d) && realpath($d) !== realpath($localVault)) {
+            $srcDirs[] = rtrim($d, '/');
+        }
+    }
+    $parentVault = dirname($domainsDir) . '/holding-vault';
+    if (is_dir($parentVault)) $srcDirs[] = $parentVault;
+
+    $mirrored = 0;
+    foreach ($allow as $name) {
+        $dest = $localVault . '/' . $name;
+        $srcFound = null;
+        foreach (array_unique($srcDirs) as $sd) {
+            $cand = $sd . '/' . $name;
+            if (@is_file($cand) && @is_readable($cand) && @filesize($cand) > 0) {
+                $srcFound = $cand;
+                break;
+            }
+        }
+        if ($srcFound === null) continue;
+        $raw = @file_get_contents($srcFound);
+        if (!is_string($raw) || $raw === '') continue;
+        $needWrite = !is_file($dest) || hash('sha256', (string) @file_get_contents($dest)) !== hash('sha256', $raw);
+        if ($needWrite) {
+            $tmp = $dest . '.tmp.' . getmypid();
+            if (@file_put_contents($tmp, $raw) !== false) {
+                @chmod($tmp, 0600);
+                if (@rename($tmp, $dest)) {
+                    @chmod($dest, 0600);
+                    $mirrored++;
+                } else {
+                    @unlink($tmp);
+                }
+            }
+        }
+    }
+    return ['mirrored' => $mirrored];
+}
+
 function stylist_admin_tick(): array {
+    $vm = stylist_admin_mirror_local_vault();
     $q = stylist_admin_process_queue();
     $ep = stylist_admin_sync_portal_endpoints();
     $ps = stylist_admin_sync_portal_shell();
     $snap = stylist_admin_publish_snapshot($q['processed'] > 0);
     return [
+        'vault_mirrored'   => $vm['mirrored'] ?? 0,
         'processed'        => $q['processed'],
         'published'        => $snap['published_to_control'],
         'endpoints_synced' => $ep['synced'],

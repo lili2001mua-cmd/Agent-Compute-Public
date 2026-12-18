@@ -30,6 +30,7 @@ function bazaar_load_secret(?string $overridePath = null): array {
         $cands[] = rtrim((string) hv_vault_dir(), '/') . '/cafebazaar-pishkhan.secret';
     }
     if (defined('DH_ROOT')) {
+        $cands[] = rtrim((string) DH_ROOT, '/') . '/holding-vault/cafebazaar-pishkhan.secret';
         $cands[] = dirname(DH_ROOT) . '/holding-vault/cafebazaar-pishkhan.secret';
         $cands[] = dirname(DH_ROOT, 2) . '/holding-vault/cafebazaar-pishkhan.secret';
         $domainsDir = dirname(DH_ROOT);
