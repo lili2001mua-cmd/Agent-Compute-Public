@@ -493,7 +493,7 @@ function door_relay_to_primary_bridge(array $req, string $id, string $actor, int
     $fwdId = bin2hex(random_bytes(16));
     $pt = json_encode($fwdReq, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     if (!is_string($pt)) return null;
-    $env = door_seal($keys, 'req', $fwdId, $pt, time() + max(60, $timeout));
+    $env = door_seal($keys, DOOR_KIND_REQ, $fwdId, $pt, time() + max(60, $timeout));
     $body = json_encode($env, JSON_UNESCAPED_SLASHES);
     if (!is_string($body)) return null;
 
@@ -504,7 +504,7 @@ function door_relay_to_primary_bridge(array $req, string $id, string $actor, int
     }
     $resEnv = json_decode($raw, true);
     if (!is_array($resEnv)) return null;
-    $resPt = door_open($keys, $resEnv, 'res');
+    $resPt = door_open($keys, $resEnv, DOOR_KIND_RES);
     if ($resPt === null) return null;
     $resData = json_decode($resPt, true);
     if (!is_array($resData)) return null;
