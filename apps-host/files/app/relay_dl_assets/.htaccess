@@ -1,0 +1,5 @@
+Options -Indexes
+RewriteEngine On
+# فقط get.php قابل دسترسی مستقیم از وب است؛ دسترسی مستقیم به پوشه‌ها و فایل‌های زیر dl/<token>/ مسدود است.
+RewriteRule ^get\.php$ - [L]
+RewriteRule ^.*$ - [F,L]

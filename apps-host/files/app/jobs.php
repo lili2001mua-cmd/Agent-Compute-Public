@@ -7,6 +7,7 @@
 // Queued jobs are picked up by app/tick.php (cron, every minute, no web time limit).
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/js_extract.php';
+require_once __DIR__ . '/relay_dl.php';
 
 // ---------------------------------------------------------------- installable apps → Drive
 // Replaces app-release-publish.yml and workout-apk-to-drive.yml (private Actions). The Claude session builds and signs
@@ -210,15 +211,6 @@ function job_relay_ping(array $a): array {
         return ['url' => $url, 'has_secret' => false, 'ping' => ['ok' => false, 'error' => 'RELAY_SECRET missing']];
     }
     return ['url' => $url, 'has_secret' => true, 'ping' => relay_call(['action' => 'ping'])];
-}
-
-function job_relay_bridge_backup(array $a): array {
-    require_once __DIR__ . '/relay_bridge_backup.php';
-    if (!empty($a['status'])) {
-        $st = @json_decode((string) @file_get_contents(apps_var('relay-bridge-backup.json')), true);
-        return is_array($st) ? $st : ['ok' => true, 'ready' => false, 'host' => rbb_self_host()];
-    }
-    return relay_bridge_backup_run(!empty($a['force']));
 }
 
 function relay_send_file(string $path, string $repo): string {
@@ -465,13 +457,13 @@ function run_app_fetch(array $a): array {
         if ($code !== 200) { apps_rrmdir($dir); throw new RuntimeException("drive download failed ($code) for $name"); }
         $md5 = md5_file($dest);
         if (!empty($f['md5Checksum']) && $md5 !== $f['md5Checksum']) { apps_rrmdir($dir); throw new RuntimeException("md5 mismatch for $name"); }
-        $appsHost = basename(realpath(APPS_ROOT) ?: APPS_ROOT);
-        if (!in_array($appsHost, ['apps.hohedoc.ir', 'apps.hohe1.ir'], true)) $appsHost = 'apps.hohedoc.ir';
-        $out[] = ['name' => $name, 'bytes' => filesize($dest), 'md5' => $md5,
-                  'url' => 'https://' . $appsHost . '/get.php?t=' . $tok . '&f=' . rawurlencode($name)];
+        // قفل all-chat-downloads-served-via-iran-relay-24h: تحویل مستقیم ۲۴ساعته فقط روی ریلی ایران
+        $staged = relay_dl_stage_file($dest, $name, APP_FETCH_TTL);
+        $out[] = ['name' => $staged['name'], 'bytes' => $staged['bytes'], 'md5' => $staged['md5'],
+                  'url' => $staged['url']];
     }
-    file_put_contents("$dir/.expires", (string) (time() + APP_FETCH_TTL));
-    apps_log('app-fetch', "$app v$ver " . count($out) . ' file(s)');
+    apps_rrmdir($dir);
+    apps_log('app-fetch', "$app v$ver " . count($out) . ' file(s) -> relay.liliumesorkh.ir/dl');
     return ['app' => $app, 'version' => $ver, 'expires_in_hours' => APP_FETCH_TTL / 3600, 'files' => $out];
 }
 
@@ -483,7 +475,7 @@ function app_fetch_cleanup(): void {
     }
 }
 
-/** Inline: stage a signed .apk/.aab/.zip directly into apps_out_dir for 24h direct download via get.php (independent of Drive). */
+/** Inline: stage a signed .apk/.aab/.zip directly on Iran relay (relay.liliumesorkh.ir/dl/get.php) for 24h direct download. */
 function job_app_stage(array $a): array {
     $f = $_FILES['file'] ?? null;
     if (!is_array($f) || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) {
@@ -493,23 +485,10 @@ function job_app_stage(array $a): array {
     if ($size <= 0 || $size > 64 * 1024 * 1024) throw new RuntimeException('file size out of range (1B..64MB)');
     $name = basename((string) ($a['name'] ?? ($f['name'] ?? 'app-release.apk')));
     if (!preg_match('/^[A-Za-z0-9._-]{1,120}\.(?:zip|apk|aab)$/i', $name)) throw new RuntimeException('bad filename');
-    $tok = apps_new_token();
-    $dir = apps_out_dir($tok);
-    mkdir($dir, 0700, true);
-    $dest = "$dir/$name";
-    if (!move_uploaded_file($f['tmp_name'], $dest)) { apps_rrmdir($dir); throw new RuntimeException('stage write failed'); }
-    $md5 = md5_file($dest);
     $wantMd5 = strtolower(trim((string) ($a['md5'] ?? '')));
-    if ($wantMd5 !== '' && $md5 !== $wantMd5) { apps_rrmdir($dir); throw new RuntimeException('md5 mismatch'); }
-    file_put_contents("$dir/.expires", (string) (time() + APP_FETCH_TTL));
-    $appsHost = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
-    if (!in_array($appsHost, ['apps.hohedoc.ir', 'apps.hohe1.ir'], true)) {
-        $appsHost = basename(realpath(APPS_ROOT) ?: APPS_ROOT);
-    }
-    if (!in_array($appsHost, ['apps.hohedoc.ir', 'apps.hohe1.ir'], true)) $appsHost = 'apps.hohe1.ir';
-    $url = 'https://' . $appsHost . '/get.php?t=' . $tok . '&f=' . rawurlencode($name);
-    apps_log('app-stage', "$name ($size bytes) -> $tok");
-    return ['name' => $name, 'bytes' => $size, 'md5' => $md5, 'expires_in_hours' => APP_FETCH_TTL / 3600, 'url' => $url];
+    $gotMd5  = md5_file($f['tmp_name']);
+    if ($wantMd5 !== '' && $gotMd5 !== $wantMd5) throw new RuntimeException('md5 mismatch');
+    return relay_dl_stage_file($f['tmp_name'], $name, APP_FETCH_TTL);
 }
 
 
