@@ -122,6 +122,45 @@ function job_relay_dl_gc(array $a): array {
     return $j;
 }
 
+/** جابِ inline برای راستی‌آزماییِ زندهٔ نشانیِ دانلودِ ریلی ایران از هاستِ آلمان (کد، هدرها، اندازه و md5). */
+function job_relay_dl_probe(array $a): array {
+    $url = trim((string) ($a['url'] ?? ''));
+    if (!preg_match('#^https://relay\.liliumesorkh\.ir/dl/[A-Za-z0-9._/?=&%-]*$#', $url)) {
+        throw new RuntimeException('url must be under https://relay.liliumesorkh.ir/dl/');
+    }
+    $headers = [];
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_TIMEOUT        => 25,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_USERAGENT      => 'holding-relay-dl-probe/1',
+        CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$headers) {
+            $pos = strpos($line, ':');
+            if ($pos !== false) {
+                $k = strtolower(trim(substr($line, 0, $pos)));
+                $headers[$k] = trim(substr($line, $pos + 1));
+            }
+            return strlen($line);
+        },
+    ]);
+    $body = curl_exec($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err  = curl_error($ch);
+    curl_close($ch);
+    $raw = is_string($body) ? $body : '';
+    return [
+        'url'                 => $url,
+        'http'                => $code,
+        'error'               => $err,
+        'content_type'        => $headers['content-type'] ?? '',
+        'content_disposition' => $headers['content-disposition'] ?? '',
+        'bytes'               => strlen($raw),
+        'md5'                 => $code === 200 ? md5($raw) : '',
+    ];
+}
+
 /** کرونِ خودکارِ tick.php: هر ۳۰ دقیقه یک‌بار فایل‌های منقضی‌شدهٔ ریلی ایران را بی‌نیاز به هوش مصنوعی پاک می‌کند. */
 function relay_dl_gc_tick(): void {
     $stamp = apps_var('relay-dl-gc.ts');
