@@ -4,6 +4,7 @@
 // then cleans expired outputs. CLI only.
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require __DIR__ . '/jobs.php';
+hv_sync(APPS_ROOT, ['GH_TOKEN' => 'gh-write-host.php']);   // holding-vault -> ../secrets-extra-vault.php
 set_time_limit(0);
 ini_set('memory_limit', '512M');
 file_put_contents(apps_var('last-tick.txt'), (string) time());
@@ -18,6 +19,8 @@ $start = time();
 while (time() - $start < 50 && queue_run_one() !== null) {}
 require_once __DIR__ . '/drive-trash.php';
 try { drive_trash_tick(); } catch (Throwable $e) { apps_log('drive-trash', $e->getMessage()); }
+require_once __DIR__ . '/relay_bridge_backup.php';
+try { relay_bridge_backup_tick(); } catch (Throwable $e) { apps_log('relay-bridge-backup', $e->getMessage()); }
 queue_cleanup();
 try { app_fetch_cleanup(); } catch (Throwable $e) { apps_log('app-fetch', $e->getMessage()); }   // expired download links
 try { relay_dl_gc_tick(); } catch (Throwable $e) { apps_log('relay-dl-gc', $e->getMessage()); }   // 24h auto-purge on Iran relay

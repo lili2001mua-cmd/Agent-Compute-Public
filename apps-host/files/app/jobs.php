@@ -213,6 +213,15 @@ function job_relay_ping(array $a): array {
     return ['url' => $url, 'has_secret' => true, 'ping' => relay_call(['action' => 'ping'])];
 }
 
+function job_relay_bridge_backup(array $a): array {
+    require_once __DIR__ . '/relay_bridge_backup.php';
+    if (!empty($a['status'])) {
+        $st = @json_decode((string) @file_get_contents(apps_var('relay-bridge-backup.json')), true);
+        return is_array($st) ? $st : ['ok' => true, 'ready' => false, 'host' => rbb_self_host()];
+    }
+    return relay_bridge_backup_run(!empty($a['force']));
+}
+
 function relay_send_file(string $path, string $repo): string {
     $size = filesize($path); $sha = hash_file('sha256', $path);
     $fh = fopen($path, 'rb'); $off = 0; $tries = 0;
