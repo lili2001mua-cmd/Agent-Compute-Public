@@ -11,6 +11,7 @@ if ($s !== '' && !preg_match('#^[A-Za-z0-9._/-]{1,120}$#', $s)) {
     http_response_code(400); echo '{"error":"bad session"}'; exit;
 }
 $poked = false;
+$pokeErr = null;
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && (($_GET['poke'] ?? '') === '1')) {
     $lockFp = @fopen(ops_var('land-poke.lock'), 'c+');
     if ($lockFp && flock($lockFp, LOCK_EX | LOCK_NB)) {
@@ -20,9 +21,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && (($_GET['poke'] ?? '') =
             rewind($lockFp);
             fwrite($lockFp, (string) time());
             fflush($lockFp);
-            require_once __DIR__ . '/../app/lander.php';
-            land_tick();
-            $poked = true;
+            try {
+                require_once __DIR__ . '/../app/stranded.php';
+                require_once __DIR__ . '/../app/lander.php';
+                land_tick();
+                $poked = true;
+            } catch (Throwable $e) {
+                $pokeErr = $e->getMessage();
+            }
         }
         flock($lockFp, LOCK_UN);
     }
