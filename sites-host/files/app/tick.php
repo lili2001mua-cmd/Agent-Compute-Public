@@ -21,6 +21,7 @@ require_once __DIR__ . '/stylist_admin_bridge.php';
 require_once __DIR__ . '/cluster_switch_console.php';
 if (is_file(__DIR__ . '/github_mirror.php')) require_once __DIR__ . '/github_mirror.php';
 if (is_file(__DIR__ . '/lili_tg_backup.php')) require_once __DIR__ . '/lili_tg_backup.php';
+if (is_file(__DIR__ . '/holding_drive_door.php')) require_once __DIR__ . '/holding_drive_door.php';
 set_time_limit(0);
 if (in_array('--bg-mysites-inc', $argv ?? [], true)) {
     try { dh_mysites_incremental(); } catch (Throwable $e) { dh_state_set('mysites_inc_error', substr($e->getMessage(), 0, 200)); }
@@ -32,6 +33,19 @@ if (in_array('--bg-github-mirror', $argv ?? [], true)) {
 }
 if (in_array('--bg-lili-tg-backup', $argv ?? [], true)) {
     try { if (function_exists('dh_lili_tg_backup')) dh_lili_tg_backup(); } catch (Throwable $e) { dh_state_set('lili_tg_backup_error', substr($e->getMessage(), 0, 200)); }
+    exit(0);
+}
+if (in_array('--bg-holding-drive-door', $argv ?? [], true)) {
+    try {
+        $forceFlag = dh_var('holding-drive-door-force.flag');
+        $force = is_file($forceFlag);
+        if ($force) @unlink($forceFlag);
+        if (function_exists('dh_holding_drive_door_sync')) dh_holding_drive_door_sync($force);
+        if (function_exists('dh_holding_drive_bus_drain')) dh_holding_drive_bus_drain();
+        dh_state_set('holding_drive_door_error', null);
+    } catch (Throwable $e) {
+        dh_state_set('holding_drive_door_error', substr($e->getMessage(), 0, 200));
+    }
     exit(0);
 }
 file_put_contents(dh_var('last-tick.txt'), (string) time());
@@ -61,6 +75,19 @@ try {
             }
         }
     } catch (Throwable $e) { dh_state_set('lili_tg_backup_error', substr($e->getMessage(), 0, 200)); }
+    // Holding-Door Google Drive AI Entry (BACKUP/Holding-Door/ 30-min sync + 1-min guarded edit-bus drain)
+    try {
+        if (function_exists('dh_holding_drive_door_sync')) {
+            $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
+            $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
+            if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-holding-drive-door >/dev/null 2>&1 &');
+            } else {
+                dh_holding_drive_door_sync(false);
+                dh_holding_drive_bus_drain();
+            }
+        }
+    } catch (Throwable $e) { dh_state_set('holding_drive_door_error', substr($e->getMessage(), 0, 200)); }
     try { dh_iran_host_manifest_tick(); } catch (Throwable $e) { dh_state_set('iran_manifest_error', substr($e->getMessage(), 0, 200)); }   // incremental Iran-host manifest (BKP-04-03 / Step 182)
     dh_run_editbus();
     try { dh_mysites_daily(); } catch (Throwable $e) { dh_state_set('mysites_error', substr($e->getMessage(), 0, 200)); }   // daily encrypted DB backup to My-Sites

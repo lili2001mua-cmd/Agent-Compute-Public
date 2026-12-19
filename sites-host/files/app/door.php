@@ -27,8 +27,9 @@ const DOOR_VALID_ACTIONS = [
     'da_status' => 1, 'da_job' => 1, 'da_result' => 1,
     'de_sync_status' => 1, 'mirror_hash_parity' => 1, 'db_parity_status' => 1, 'code_parity_status' => 1,
     'lili_tg_backup_status' => 1, 'lili_tg_backup_run' => 1,
+    'holding_drive_door_status' => 1, 'holding_drive_door_sync' => 1,
 ];
-const DOOR_WRITE_ACTIONS = ['deploy' => 1, 'delete' => 1, 'migrate' => 1, 'da_job' => 1, 'portal_sync' => 1, 'vault_seed' => 1, 'bazaar_publish' => 1, 'lili_tg_backup_run' => 1];
+const DOOR_WRITE_ACTIONS = ['deploy' => 1, 'delete' => 1, 'migrate' => 1, 'da_job' => 1, 'portal_sync' => 1, 'vault_seed' => 1, 'bazaar_publish' => 1, 'lili_tg_backup_run' => 1, 'holding_drive_door_sync' => 1];
 
 function door_be64(int $n): string {
     return pack('J', $n);
@@ -275,6 +276,16 @@ function door_dispatch(array $req, string $id): array {
         @file_put_contents(dh_var('lili-tg-backup-trigger.json'), json_encode($trig, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
         door_log("$id actor=$actor lili_tg_backup_run targets=" . implode(',', $targets));
         return [200, ['ok' => true, 'queued' => true, 'targets' => $targets]];
+    }
+    if ($action === 'holding_drive_door_status') {
+        door_log("$id actor=$actor holding_drive_door_status");
+        $st = @json_decode((string) @file_get_contents(dh_var('holding-drive-door.json')), true);
+        return [200, ['ok' => true, 'state' => is_array($st) ? $st : ['ready' => false]]];
+    }
+    if ($action === 'holding_drive_door_sync') {
+        @file_put_contents(dh_var('holding-drive-door-force.flag'), (string) time(), LOCK_EX);
+        door_log("$id actor=$actor holding_drive_door_sync");
+        return [200, ['ok' => true, 'queued' => true]];
     }
     if ($action === 'portal_sync') {
         require_once __DIR__ . '/stylist_admin_bridge.php';
