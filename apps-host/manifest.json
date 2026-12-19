@@ -1,5 +1,5 @@
 {
-  "version": "20261219053315",
+  "version": "20261219054143",
   "files": {
     "app/drive-trash.php": "458567e6f7d102c02dcc4b2e6370b1bb09efde713d331877fd84bda77cb25916",
     "app/drive-trash.txt": "eab9f6a911c8d209d4addf91a76005d6878a7a7c2847ecc1589e58a71082e7cf",
@@ -8,7 +8,7 @@
     "app/lib.php": "d9b9321378a53700f07c0f24ac6f606ad4a4532e9d30e0d4624d58f15369b507",
     "app/relay_bridge_backup.php": "ec4eba5f51a53d19fee524f7477bb1ba204882abae3ff88d45905b58caa2d51d",
     "app/relay_dl.php": "607f238838374af280d0dd550c678f74a5e576157fc058cd136090e1dd0571df",
-    "app/relay_dl_assets/.htaccess": "e853670a1005454a03fc96e7a5e6ffeb8ec291f8bce33acf2f38fb51f6a5f318",
+    "app/relay_dl_assets/.htaccess": "dc8c0ec9cb9a525adae3d2d89aabba5b10e6c01d0e617c55e701f11652378cfc",
     "app/relay_dl_assets/get.php": "fa89723f8c9ddc5fcfde8391f7b042906f46683e12c7205837d27b7cc71b51fb",
     "app/tick.php": "165aa63a54535fe2a3680062caf2caf0c8b15e0a046d605735793ceadf0d794f",
     "app/vault-sync.php": "c3b1428185e234e42e0cbd937c144edbd29811e778bba9f800c597ff83b4fbbd",
