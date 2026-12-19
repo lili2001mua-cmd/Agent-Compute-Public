@@ -18,6 +18,33 @@ function f_state(array $s): void {
     @rename($f . '.tmp', $f);
 }
 
+// Step-3 runbook follows the registered active executor (Memory-Workflow/intake-pool/step3-executor.json
+// on the holding's main), not a hardcoded AI name. Unreadable key, unknown executor, or a runbook path
+// outside Memory-Routine-Runbook/ => today's assignment stays: pool-step3-grok.md.
+const F_STEP3_DEFAULT_RUNBOOK = 'Memory-Routine-Runbook/pool-step3-grok.md';
+
+function f_step3_runbook_from(?array $cfg): string {
+    if (!is_array($cfg)) return F_STEP3_DEFAULT_RUNBOOK;
+    $active = (string) ($cfg['active'] ?? '');
+    $row = $cfg['executors'][$active] ?? null;
+    if ($active === '' || !is_array($row)) return F_STEP3_DEFAULT_RUNBOOK;
+    if (isset($row['status']) && $row['status'] !== 'active') return F_STEP3_DEFAULT_RUNBOOK;
+    $rb = (string) ($row['runbook'] ?? '');
+    if (!preg_match('#^Memory-Routine-Runbook/[A-Za-z0-9._-]+\.md$#', $rb)) return F_STEP3_DEFAULT_RUNBOOK;
+    return $rb;
+}
+
+function f_step3_runbook(): string {
+    if (!function_exists('r_gh_get')) return F_STEP3_DEFAULT_RUNBOOK;
+    $r = r_gh_get('Memory-Workflow/intake-pool/step3-executor.json', 'application/vnd.github.raw+json');
+    if (($r['code'] ?? 0) !== 200) {
+        r_log('step3-fire executor key unreadable (http ' . (int) ($r['code'] ?? 0) . '); runbook stays ' . F_STEP3_DEFAULT_RUNBOOK);
+        return F_STEP3_DEFAULT_RUNBOOK;
+    }
+    $cfg = json_decode((string) $r['body'], true);
+    return f_step3_runbook_from(is_array($cfg) ? $cfg : null);
+}
+
 function r_step3_fire(): void {
     $reqs = glob(f_control_var() . '/fire-req/*.json') ?: [];
     if (!$reqs) return;
@@ -34,12 +61,13 @@ function r_step3_fire(): void {
     $jobs = r_jobs()['jobs'] ?? [];
     $job = null; foreach ($jobs as $j) if (($j['id'] ?? '') === 'step3-bundle') $job = $j;
     if (!$job) { f_state($base + ['state' => 'failed', 'error' => 'step3-bundle missing from jobs.json']); return; }
+    $runbook = f_step3_runbook();
     if (is_file(__DIR__ . '/ai-dispatch.php')) {
         require_once __DIR__ . '/ai-dispatch.php';
         $aiRes = rt_ai_fire_process('trainer.step3_mapping', 'step3-bundle', $runId, [
             'key' => $key,
-            'runbook' => 'Memory-Routine-Runbook/pool-step3-grok.md',
-            'instruction' => "مخزن Agent-Project-Backup را از main تازه کن و رانبوک Memory-Routine-Runbook/pool-step3-grok.md را برای کلید {$key} اجرا کن.",
+            'runbook' => $runbook,
+            'instruction' => "مخزن Agent-Project-Backup را از main تازه کن و رانبوک {$runbook} را برای کلید {$key} اجرا کن.",
         ]);
         if ($aiRes !== null) {
             if (($aiRes['state'] ?? '') === 'fired') {

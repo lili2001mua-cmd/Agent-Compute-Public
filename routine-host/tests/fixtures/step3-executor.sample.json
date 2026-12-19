@@ -1,0 +1,22 @@
+{
+  "_doc": "کلیدِ مجریِ گامِ ۳ (نگاشت) — کدام هوشِ مصنوعی گامِ ۳ را اجرا می‌کند. خواننده‌ها: Sys.scripts/step3_executor.py ، .github/workflows/button-chain.yml (حالت‌های intake و step3)، Memory-Routine-Runbook/step3-bundle.md (قفلِ مسیرِ Claude)، Memory-Routine-Runbook/nightly-pool.md (گامِ ۳-د). قفل: step3-executor-is-grok-claude-path-locked",
+  "active": "grok",
+  "since": "1405-08-28",
+  "decided_by": "دستورِ صریحِ مالک ۱۴۰۵-۰۸-۲۸: «مسیر قبلی را که توسط یک هوش مصنوعی دیگر انجام می‌شده است پیدا کن و روی آن قفل بگذار؛ مسیر خودت رو به عنوان مسیر فعال به هلدینگ معرفی کن»",
+  "executors": {
+    "grok": {
+      "status": "active",
+      "runbook": "Memory-Routine-Runbook/pool-step3-grok.md",
+      "request_dir": "Memory-Workflow/intake-pool/step3-requests",
+      "branch_prefix": "grok/step3-",
+      "writer": "Employee-Type: grok · Writer: tools-skill-tester · grok-bot",
+      "wake": "اختیاری: رازِ GROK_STEP3_WEBHOOK در مخزن؛ نبود ⇒ Grok صفِ step3-requests را خودش می‌پاید"
+    },
+    "claude": {
+      "status": "locked",
+      "locked_on": "1405-08-28",
+      "path": "button-chain.yml ⇒ control.hohedoc.ir/runner.php?op=step3 ⇒ routine.hohedoc.ir app/step3-fire.php ⇒ دیسپچرِ اکانتِ Claude (job=step3-bundle) ⇒ Memory-Routine-Runbook/step3-bundle.md ⇒ pool-step3.md ؛ و زیرعاملِ گامِ ۳-د ِ nightly-pool.md",
+      "kept": "حذف نشده؛ فقط قفل است. بازگشایی فقط با دستورِ صریحِ مالک: active و هر دو status در یک کامیت"
+    }
+  }
+}
