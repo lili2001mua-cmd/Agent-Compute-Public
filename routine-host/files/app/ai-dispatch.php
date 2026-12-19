@@ -124,6 +124,24 @@ function rt_ai_sync_legacy_claude_keys(?string $cvar = null, ?string $masterKey 
     return ['synced' => true, 'alias' => $alias, 'hint' => $hints[$alias]['secret_hint']];
 }
 
+/** Append non-secret token usage from API/webhook response JSON (if present) to var/ai-token-usage.jsonl. */
+function rt_ai_record_usage(string $cvar, string $alias, string $provider, string $model, string $processKey, $respBody): void {
+    if (!is_string($respBody) || $respBody === '') return;
+    $j = @json_decode($respBody, true);
+    if (!is_array($j)) return;
+    if (!isset($j['usage']) && !isset($j['usageMetadata'])) return;
+    $row = [
+        'ts' => gmdate('c'),
+        'alias' => $alias,
+        'provider' => $provider,
+        'model' => (string) ($j['model'] ?? $j['modelVersion'] ?? $model),
+        'process' => $processKey,
+    ];
+    if (isset($j['usage']) && is_array($j['usage'])) $row['usage'] = $j['usage'];
+    if (isset($j['usageMetadata']) && is_array($j['usageMetadata'])) $row['usageMetadata'] = $j['usageMetadata'];
+    @file_put_contents(rtrim($cvar, '/') . '/ai-token-usage.jsonl', json_encode($row, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
+}
+
 /** Dispatch one job/stage through the selected AI account adapter. */
 function rt_ai_fire_process(string $processKey, string $jobId, string $runId, array $extra = []): ?array {
     $cvar = rt_ai_control_var();
@@ -197,10 +215,13 @@ function rt_ai_fire_process(string $processKey, string $jobId, string $runId, ar
         $payload = json_encode($basePayload + ['model' => (string) ($acct['model'] ?? '')], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $ch = curl_init((string) $sec['url']);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25, CURLOPT_POST => true, CURLOPT_HTTPHEADER => $hdrs, CURLOPT_POSTFIELDS => $payload]);
-        curl_exec($ch);
+        $respBody = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
-        if ($code >= 200 && $code < 300) return ['state' => 'fired', 'via' => $alias, 'fired_at' => time(), 'session' => ''];
+        if ($code >= 200 && $code < 300) {
+            rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? ''), (string) ($acct['model'] ?? ''), $processKey, $respBody);
+            return ['state' => 'fired', 'via' => $alias, 'fired_at' => time(), 'session' => ''];
+        }
         if (rt_ai_is_rate_limited($code)) return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} (429)", 'code' => 429, 'retry' => 3600];
         return ['state' => 'pack', 'why' => "پاسخِ خطا از {$alias} (HTTP {$code})"];
     }
