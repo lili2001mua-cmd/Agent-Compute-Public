@@ -112,6 +112,12 @@ ops_token_watch_tick();
 require_once __DIR__ . '/sync_watch.php';
 ops_sync_watch_tick();
 
+// ChatGPT Glass Room v2 ops-bridge watcher (app/aron_bridge_watch.php, 1405-09-28): zero-Actions monitor for Arvan requests.
+if (is_file(__DIR__ . '/aron_bridge_watch.php')) {
+    require_once __DIR__ . '/aron_bridge_watch.php';
+    ops_aron_bridge_watch_tick();
+}
+
 // chain-bus relay (app/bus.php, 1405-08-13): the long tick polls the private repo's chain-bus branch for ~285 s so a
 // Claude session with GitHub-only network still reaches every holding host. Last in the tick, behind its own lock.
 require_once __DIR__ . '/bus.php';
