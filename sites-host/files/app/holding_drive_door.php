@@ -10,6 +10,7 @@
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/phone-backup.php';
 
+const HDD_ENABLED         = false; // Parked in main repo per owner decision (1405-09-28); flip to true to activate on BACKUP Drive
 const HDD_DRIVE_ACCOUNT   = 'BACKUP';
 const HDD_ROOT_NAME       = 'Holding-Door';
 const HDD_PRIMARY_HOST    = 'sites.hohedoc.ir';
@@ -268,6 +269,9 @@ MD;
 
 /** Sync Layer 0 + Layer 1 + ensure Layer 2 on BACKUP / Holding-Door/. */
 function dh_holding_drive_door_sync(bool $force = false): array {
+    if (!HDD_ENABLED && !$force) {
+        return ['ok' => true, 'skipped' => 'parked_in_repo', 'host' => hdd_self_host()];
+    }
     $stateFile = dh_var('holding-drive-door.json');
     $prev = @json_decode((string) @file_get_contents($stateFile), true);
     $prev = is_array($prev) ? $prev : [];
@@ -434,6 +438,7 @@ function dh_holding_drive_door_sync(bool $force = false): array {
 
 /** Phase 2: Generalized guarded 1-min edit-bus drainer on BACKUP / Holding-Door/bus/inbox/. */
 function dh_holding_drive_bus_drain(): void {
+    if (!HDD_ENABLED) return;
     $st = @json_decode((string) @file_get_contents(dh_var('holding-drive-door.json')), true);
     $inbId = (string) ($st['inbox_id'] ?? '');
     $busId = (string) ($st['bus_id'] ?? '');
