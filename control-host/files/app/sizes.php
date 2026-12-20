@@ -12,11 +12,12 @@ require_once __DIR__ . '/lib.php';
 const SZ_SCHEMA_V = 3;
 const SZ_INVENTORY_PATH = 'Sys.registry/holding-memories-inventory.json';
 const SZ_FALLBACK_REPOS = [
-    'Agent-Project-Backup', 'bridge', 'Agent-Compute-Public', 'stylistcrm', 'stylistdirectory',
+    'Agent-Project-Backup', 'Application-Backup', 'bridge', 'Agent-Compute-Public', 'stylistcrm', 'stylistdirectory',
     'Gemini-Agent-Backup', 'ChatGPT-Agent-Backup', 'Grok-Agent-Backup', 'Elina-Color-Center', 'gold-garden-tales',
 ];
 const SZ_REPO_SUMMARIES = [
     'Agent-Project-Backup'  => 'مخزنِ مرکزیِ هلدینگ، ایجنت‌ها، قوانین و دفترچه‌های پروژه',
+    'Application-Backup'    => 'سورس و پروندهٔ اپلیکیشن‌های نصبیِ هلدینگ (اندروید، ویندوز و آیفون)',
     'bridge'                => 'منبعِ یگانهٔ کدهای ۸ زیردامنهٔ دو پل (hohe1.ir و hohedoc.ir) و رلهٔ ایران',
     'Agent-Compute-Public'  => 'سرویس‌های هاستِ آلمان، رلهٔ ایران و رانرِ عمومیِ ورک‌فلوها',
     'stylistcrm'            => 'نرم‌افزارِ مدیریت و حسابداریِ سالن‌های زیبایی (PWA، Hub و Help)',
@@ -79,7 +80,7 @@ function sz_dir_bytes(string $dir, int $capSeconds = 240): array {
     return [$sum, 'walk', $n];
 }
 
-/** Auto-discover owner repositories from GitHub API and merge with every repo in the locked inventory. */
+/** Auto-discover owner repositories from GitHub API (App installation first, then user PAT fallback) and merge with locked inventory. */
 function sz_repos(array $inv = []): array {
     $invMap = [];
     foreach (($inv['github']['repos'] ?? []) as $r) {
@@ -88,20 +89,27 @@ function sz_repos(array $inv = []): array {
     $expectedNames = $invMap ? array_keys($invMap) : SZ_FALLBACK_REPOS;
     $out = [];
     $seen = [];
-    [$lc, $list] = gh('GET', '/user/repos?per_page=100&affiliation=owner&sort=updated');
-    if ($lc === 200 && is_array($list)) {
-        foreach ($list as $j) {
-            if (!is_array($j) || empty($j['name'])) continue;
-            $name = (string) $j['name'];
-            $seen[$name] = true;
-            $out[] = [
-                'name'      => $name,
-                'bytes'     => (int) ($j['size'] ?? 0) * 1024,
-                'private'   => (bool) ($j['private'] ?? false),
-                'pushed_at' => $j['pushed_at'] ?? null,
-                'summary'   => sz_repo_summary($name, $j['description'] ?? null, $invMap),
-            ];
+    $discovered = [];
+    [$ic, $inst] = gh('GET', '/installation/repositories?per_page=100');
+    if ($ic === 200 && is_array($inst) && is_array($inst['repositories'] ?? null)) {
+        $discovered = $inst['repositories'];
+    } else {
+        [$lc, $list] = gh('GET', '/user/repos?per_page=100&affiliation=owner&sort=updated');
+        if ($lc === 200 && is_array($list)) {
+            $discovered = $list;
         }
+    }
+    foreach ($discovered as $j) {
+        if (!is_array($j) || empty($j['name'])) continue;
+        $name = (string) $j['name'];
+        $seen[$name] = true;
+        $out[] = [
+            'name'      => $name,
+            'bytes'     => (int) ($j['size'] ?? 0) * 1024,
+            'private'   => (bool) ($j['private'] ?? false),
+            'pushed_at' => $j['pushed_at'] ?? null,
+            'summary'   => sz_repo_summary($name, $j['description'] ?? null, $invMap),
+        ];
     }
     foreach ($expectedNames as $r) {
         if (isset($seen[$r])) continue;
