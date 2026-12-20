@@ -299,6 +299,7 @@ const MYS_INC_HEALTH_MAX_AGE = 21600;  // حداکثر ۶ ساعت از آخری
 function mys_full_due(array $prevFull, array $prevInc, int $nowUtc, int $tehTs): bool {
     $day = gmdate('Y-m-d', $tehTs);
     if (($prevFull['day'] ?? '') === $day && !empty($prevFull['ok'])) return false;
+    if (empty($prevFull['ok'])) return true;
     if (MYS_FULL_MODE !== 'weekly') return true;
 
     // قفلِ ایمنی: اگر بکاپِ افزایشیِ ۱۵دقیقه‌ای هنوز فعال یا سالم نباشد (بیش از ۶ ساعت از آخرین موفق)، خودکار روزانه می‌گیرد
