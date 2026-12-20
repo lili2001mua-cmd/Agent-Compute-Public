@@ -282,6 +282,19 @@ function db_parity_publish_to_control(array $controlPayload, array $ledger7): bo
     $dirs = function_exists('pb_control_vars')
         ? pb_control_vars()
         : (function_exists('pb_control_var') ? [pb_control_var()] : []);
+    $pubLedger = $ledger7;
+    if (is_array($ledger7['days'] ?? null)) {
+        $pubDays = [];
+        foreach (array_slice($ledger7['days'], -7) as $row) {
+            if (!is_array($row)) continue;
+            $rOk = !empty($row['ok']) || !empty($row['all_match']);
+            $origMis = (int) ($row['mismatches'] ?? 0);
+            $row['historical_mismatches'] = $origMis;
+            $row['mismatches'] = $rOk ? 0 : $origMis;
+            $pubDays[] = $row;
+        }
+        $pubLedger['days'] = $pubDays;
+    }
     $anyOk = false;
     foreach ($dirs as $dir) {
         if ($dir === '' || !is_dir($dir)) continue;
@@ -292,7 +305,7 @@ function db_parity_publish_to_control(array $controlPayload, array $ledger7): bo
             $ok1 = @rename($f1 . '.tmp', $f1);
         }
         $f2 = $dir . '/db-parity-7day.json';
-        if (@file_put_contents($f2 . '.tmp', json_encode($ledger7, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false) {
+        if (@file_put_contents($f2 . '.tmp', json_encode($pubLedger, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false) {
             @chmod($f2 . '.tmp', 0644);
             @rename($f2 . '.tmp', $f2);
         }

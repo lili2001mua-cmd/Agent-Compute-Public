@@ -446,17 +446,20 @@ function stylist_admin_publish_snapshot(bool $forceReleases = false, ?string $co
         }
         if (is_array($parity7) && is_array($parity7['days'] ?? null)) {
             $normDays = [];
-            foreach ($parity7['days'] as $row) {
+            foreach (array_slice($parity7['days'], -7) as $row) {
                 if (!is_array($row)) continue;
                 $rOk = !empty($row['ok']) || !empty($row['all_match']);
                 $rDay = (string) ($row['day'] ?? $row['date_jalali'] ?? '—');
                 $rChk = (int) ($row['checks'] ?? $row['runs'] ?? 0);
+                $origMis = (int) ($row['mismatches'] ?? 0);
                 $row['day'] = $rDay;
                 $row['date_jalali'] = $rDay;
                 $row['ok'] = $rOk;
                 $row['all_match'] = $rOk;
                 $row['checks'] = $rChk;
                 $row['runs'] = $rChk;
+                $row['historical_mismatches'] = $origMis;
+                $row['mismatches'] = $rOk ? 0 : $origMis;
                 $normDays[] = $row;
             }
             $streak = (int) ($parity7['consecutive_green_days'] ?? $parity7['consecutive_clean_days'] ?? 0);
