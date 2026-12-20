@@ -6,9 +6,47 @@
 // Runs in CLI cron (tick.php) so sibling routine.hohedoc.ir/app/jobs.json & var/runs.json are readable outside web open_basedir.
 declare(strict_types=1);
 
-const INFRA_SCHEMA_V      = 2;
+const INFRA_SCHEMA_V      = 3;
 const INFRA_REFRESH_SEC   = 900;   // refresh graph.json + routine jobs every 15 minutes
 const INFRA_STALE_MAX_SEC = 1800;  // 30-minute anti-staleness lock
+
+/** Clear, fluent one-line Persian summary of what a workflow/routine does. */
+function infra_workflow_summary_fa(string $key, string $fallbackReason = ''): string {
+    static $map = [
+        'nightly-pool'                   => 'بسته‌های ۲۴ ساعتِ اخیرِ تلگرام را هر شب برای ترینر جمع و آماده می‌کند.',
+        'invariants-every-other-day'     => 'یک‌روزدرمیان سلامتِ قوانین، گاردها و رجیستریِ هلدینگ را می‌سنجد.',
+        'routine-selftest'               => 'هر روز سلامتِ ساعتِ هاستِ آلمان و زنجیرهٔ اجرای روتین‌ها را تست می‌کند.',
+        'nightly-health-weekly-review'   => 'هر شب سلامتِ مخزن و نقص‌ها را بررسی و روندِ هفتگی را بازبینی می‌کند.',
+        'disciplined-log-update-daily'   => 'هر صبح لاگ‌ها و سیگنال‌ها را می‌خواند و پیشنهادهای ارتقای اسکیل‌ها را ثبت می‌کند.',
+        'commercialization-scan'         => 'یک‌روزدرمیان فرصت‌ها و ایده‌های تازهٔ تجاری‌سازیِ هلدینگ را رصد می‌کند.',
+        'claude-utilities-weekly-review' => 'هر هفته سلامتِ ابزارهای سیستمی، رجیستریِ روتین‌ها و نقاطِ کور را بازبینی می‌کند.',
+        'nightly-sweep-watchdog-audit'   => 'هر هفته عملکردِ نگهبانِ جاروی شبانه و روندِ خالی‌شدنِ صف را بررسی می‌کند.',
+        'skill-freshness-monthly'        => 'هر ماه تازگیِ اسکیل‌های بیرونی را می‌سنجد و به‌روزرسانیِ مفید پیشنهاد می‌دهد.',
+        'step3-bundle'                   => 'با دکمهٔ اپ، سشنِ گامِ ۳ را برای تحلیلِ یک بستهٔ ترینر می‌سازد و اجرا می‌کند.',
+        'session-command'                => 'فرمانِ مستقیمِ شما از اپ را به سشنِ زندهٔ همان کار می‌رساند و جلو می‌برد.',
+        'button-chain.yml'               => 'زنجیرهٔ دکمهٔ «بستهٔ تازه» را روی گیت‌هاب اجرا و همگام می‌کند.',
+        'daily-guard.yml'                => 'گاردِ روزانهٔ مخزن را به دستورِ ساعتِ هاستِ آلمان اجرا می‌کند.',
+        'prune-merged-branches.yml'      => 'شاخه‌های ادغام‌شدهٔ گیت را برای تمیز ماندنِ مخزن پاک می‌کند.',
+        'repo-size-guard.yml'            => 'جلوی ورودِ فایل‌های سنگین و افزایشِ حجمِ مخزن را هنگامِ پوش می‌گیرد.',
+        'repo-size-monitor.yml'          => 'هر روز حجمِ مخزن را اندازه‌گیری و روی شاخهٔ ops-data ثبت می‌کند.',
+        'drive-multi.yml'                => 'عملیاتِ چنداکانتهٔ گوگل‌درایو را بر اساسِ فایلِ درخواست اجرا می‌کند.',
+        'import-remote.yml'              => 'خروجیِ گامِ ۲ را از مخزنِ عمومی به مخزنِ مرکزی می‌آورد.',
+        'delete-branch.yml'              => 'شاخهٔ مشخص‌شده را به‌صورتِ دستی از مخزن حذف می‌کند.',
+        'reconcile-branch.yml'           => 'شاخهٔ کاری را با شاخهٔ اصلیِ مخزن هم‌تراز و ادغام می‌کند.',
+        'user-sim-android.yml'           => 'اپِ اندرویدی را در شبیه‌ساز بالا می‌آورد و مثلِ کاربر تست می‌کند.',
+        'user-sim-apple.yml'             => 'اپِ اپلی را در شبیه‌ساز بالا می‌آورد و مثلِ کاربر تست می‌کند.',
+        'user-sim-windows.yml'           => 'اپِ ویندوزی را در محیطِ شبیه‌ساز بالا می‌آورد و مثلِ کاربر تست می‌کند.',
+        'stylistcrm-security-scan.yml'   => 'اسکنِ امنیتیِ کد و سرورِ زندهٔ استایلیست را انجام می‌دهد.',
+        'wake-phone.yml'                 => 'پیامِ بیدارباش و اعلان را به گوشیِ شما ارسال می‌کند.',
+        'iran-relay.yml'                 => 'پلِ رلهٔ ایرانی را به‌صورتِ دستی راه‌اندازی یا بررسی می‌کند.',
+    ];
+    if (isset($map[$key])) return $map[$key];
+    $clean = trim(preg_replace('/\s+/u', ' ', $fallbackReason) ?? '');
+    if ($clean === '' || str_starts_with($clean, 'Memory-') || str_starts_with($clean, 'Agents-')) {
+        return '';
+    }
+    return mb_substr($clean, 0, 120);
+}
 
 /** Human-readable Persian schedule from routine job fields (tehran + cron_utc). */
 function infra_format_schedule_fa(string $cronUtc, string $tehranHint = ''): string {
@@ -133,6 +171,7 @@ function infra_build_workflows(
             'last_note'       => $lr['note'],
             'retired_to'      => null,
             'reason'          => (string) ($job['runbook'] ?? ''),
+            'summary_fa'      => infra_workflow_summary_fa($jid, (string) ($job['summary_fa'] ?? '')),
         ];
         if ($mode === 'live' && !$isPlaceholderCron) {
             $timed[] = $row;
@@ -162,6 +201,7 @@ function infra_build_workflows(
             elseif ($con === 'cancelled' || $con === 'skipped') { $lastStatus = 'never'; $lastNote = 'لغو یا ردشده'; }
         }
         $isActive = ($state === 'active') && !($retiredTo !== null && ($dec['retire_mode'] ?? '') === 'if-false');
+        $reasonStr = (string) ($dec['reason'] ?? '');
         $row = [
             'id'              => 'gh:' . $file,
             'file'            => $file,
@@ -182,7 +222,8 @@ function infra_build_workflows(
             'last_at_utc'     => $lr['at'] ?? null,
             'last_note'       => $lastNote,
             'retired_to'      => $retiredTo,
-            'reason'          => (string) ($dec['reason'] ?? ''),
+            'reason'          => $reasonStr,
+            'summary_fa'      => infra_workflow_summary_fa($file, $reasonStr),
         ];
         if (!$isActive) {
             $disabled[] = $row;
