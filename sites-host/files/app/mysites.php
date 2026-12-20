@@ -299,6 +299,7 @@ const MYS_INC_HEALTH_MAX_AGE = 21600;  // حداکثر ۶ ساعت از آخری
 function mys_full_due(array $prevFull, array $prevInc, int $nowUtc, int $tehTs): bool {
     $day = gmdate('Y-m-d', $tehTs);
     if (($prevFull['day'] ?? '') === $day && !empty($prevFull['ok'])) return false;
+    if (empty($prevFull['ok'])) return true;
     if (MYS_FULL_MODE !== 'weekly') return true;
 
     // قفلِ ایمنی: اگر بکاپِ افزایشیِ ۱۵دقیقه‌ای هنوز فعال یا سالم نباشد (بیش از ۶ ساعت از آخرین موفق)، خودکار روزانه می‌گیرد
@@ -333,7 +334,8 @@ function dh_mysites_daily(): void {
             $targetFolder = MYS_SITE_FOLDERS[$name] ?? '';
             $targetChanged = (($prev['target_folder'] ?? '') !== $targetFolder);
             if (!$targetChanged && !mys_full_due($prev, $prevInc, $now, $teh)) { $out[$k] = $prev; continue; }
-            if (!$targetChanged && ($prev['day'] ?? '') === $day && (($prev['tries'] ?? 0) >= 6 || $now - strtotime($prev['utc'] ?? '') < 1800)) { $out[$k] = $prev; continue; }   // a failed day retries every 30 min, up to 6 times
+            $retryWait = (!$isPrimary && empty($prev['ok'])) ? 300 : 1800;
+            if (!$targetChanged && ($prev['day'] ?? '') === $day && ($now - strtotime((string) ($prev['utc'] ?? '')) < $retryWait)) { $out[$k] = $prev; continue; }   // standby retries every 5m; primary retries every 30m until ok (no permanent full-day lockout)
             if (!$isPrimary) {
                 try {
                     if ($standbyIdx === null) $standbyIdx = mys_load_merged_index_files(MYS_SITE_FOLDERS[$name], 1, 30);

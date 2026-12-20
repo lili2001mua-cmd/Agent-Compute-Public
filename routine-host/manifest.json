@@ -1,12 +1,12 @@
 {
-  "version": "20261219134916",
+  "version": "20261220050659",
   "files": {
     "app/ai-dispatch.php": "7570d6ca06d29ec2b9cc2d6daa7950c2571b50399c19c3859b9eb1c8ef1603f0",
     "app/dispatch.flag": "dc083dbe056a217097b6d6aba9e34f057b5f728b2fa63d0099a5e3c3f297cb5a",
     "app/dispatch.php": "0d3514569cdece6c40b1727ad0d61e032c593fe8f25bc24b38027ee3d1a74f51",
-    "app/jobs.json": "86da050e0da7b5da91e1a42b4711dfba327aaac50a09be912b97d0a6d1f9c752",
+    "app/jobs.json": "129e19a36eb24682cd4aa8a34e446f6301e5a0fc2ee6b9dc480ec3689fc9418c",
     "app/lib.php": "5c222b92f83b5cf9114da9efb69fe2e9d289f71ce67fd3f5779121c00128904c",
-    "app/session-command-fire.php": "44378b601448f0ac5b64756f7d2e92ed5fe2823fe7e086588b26abf294fae0b4",
+    "app/session-command-fire.php": "86f390257e7c93bca01a477448a712bb933cbdf04b4092caf641afe7e5781762",
     "app/step3-fire.php": "6a86e15c5509f1810e823d8d620c16c05f83245fbbf9dc0d74b0a8cfd8db7434",
     "app/tick.php": "0fe7858959c2a581db121bcd7bea1ed6e4c9387baf047fcac449536379d9f551",
     "app/vault-sync.php": "c3b1428185e234e42e0cbd937c144edbd29811e778bba9f800c597ff83b4fbbd",
