@@ -335,8 +335,7 @@ function dh_mysites_daily(): void {
             $targetChanged = (($prev['target_folder'] ?? '') !== $targetFolder);
             if (!$targetChanged && !mys_full_due($prev, $prevInc, $now, $teh)) { $out[$k] = $prev; continue; }
             $retryWait = (!$isPrimary && empty($prev['ok'])) ? 300 : 1800;
-            $hitMaxTries = $isPrimary && (($prev['tries'] ?? 0) >= 6);
-            if (!$targetChanged && ($prev['day'] ?? '') === $day && ($hitMaxTries || $now - strtotime($prev['utc'] ?? '') < $retryWait)) { $out[$k] = $prev; continue; }   // primary retries every 30m up to 6x; standby retries read-only check every 5m until ok
+            if (!$targetChanged && ($prev['day'] ?? '') === $day && ($now - strtotime((string) ($prev['utc'] ?? '')) < $retryWait)) { $out[$k] = $prev; continue; }   // standby retries every 5m; primary retries every 30m until ok (no permanent full-day lockout)
             if (!$isPrimary) {
                 try {
                     if ($standbyIdx === null) $standbyIdx = mys_load_merged_index_files(MYS_SITE_FOLDERS[$name], 1, 30);
