@@ -54,6 +54,28 @@ function r_session_command_fire_one(string $file, string $task): bool {
     $jobs = r_jobs()['jobs'] ?? [];
     $job = null; foreach ($jobs as $j) if (($j['id'] ?? '') === 'session-command') $job = $j;
     if (!$job) { sc_state($base + ['state' => 'failed', 'error' => 'session-command missing from jobs.json']); return false; }
+    $runbook = (string) ($job['runbook'] ?? 'Memory-Routine-Runbook/session-relay.md');
+    if (is_file(__DIR__ . '/ai-dispatch.php')) {
+        require_once __DIR__ . '/ai-dispatch.php';
+        $aiRes = rt_ai_fire_process('routine.session-command', 'session-command', $runId, [
+            'task' => $task,
+            'runbook' => $runbook,
+            'instruction' => "مخزن Agent-Project-Backup را از main تازه کن و رانبوک {$runbook} را برای کار {$task} اجرا کن.",
+        ]);
+        if ($aiRes !== null) {
+            if (($aiRes['state'] ?? '') === 'fired') {
+                $st = $base + ['state' => 'fired', 'session' => (string) ($aiRes['session'] ?? ''), 'via' => (string) ($aiRes['via'] ?? '')];
+                if (array_key_exists('webhook_sent', $aiRes)) $st['webhook_sent'] = (bool) $aiRes['webhook_sent'];
+                if (array_key_exists('webhook_code', $aiRes)) $st['webhook_code'] = (int) $aiRes['webhook_code'];
+                sc_state($st);
+                r_log("session-command-fire {$runId} via " . ($st['via'] ?: 'ai-dispatch') . (isset($st['webhook_sent']) ? ' webhook=' . ($st['webhook_sent'] ? 'ok' : 'none') : ''));
+                return true;
+            }
+            sc_state($base + ['state' => 'failed', 'error' => (string) ($aiRes['why'] ?? 'dispatch failed')]);
+            r_log("session-command-fire {$runId} failed: " . (string) ($aiRes['why'] ?? 'dispatch failed'));
+            return false;
+        }
+    }
     $keys = r_keys()['keys'];
     $health = r_read_json('keys-health.json');
     $scope = $job['account_class'];
