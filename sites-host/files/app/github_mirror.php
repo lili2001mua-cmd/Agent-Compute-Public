@@ -51,6 +51,7 @@ function ghm_list_drive_bundles(): array {
 
 const GHM_KNOWN_REPOS = [
     'Agent-Project-Backup',
+    'Application-Backup',
     'stylistcrm',
     'Agent-Compute-Public',
     'bridge',
