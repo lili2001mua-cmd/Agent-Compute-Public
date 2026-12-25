@@ -30,7 +30,13 @@ const GWS_DEFAULT_MIN_DELAY_SEC = 21600; // 6 hours quarantine delay after LILI 
 /** Locate and parse holding-vault/gh-standby.json (returns disabled stub when absent). */
 function gws_load_config(?string $vaultDir = null): array {
     if ($vaultDir === null) {
-        $vaultDir = function_exists('hv_find_vault_dir') ? (hv_find_vault_dir(DH_ROOT) ?? '') : '';
+        if (function_exists('hv_vault_dir')) {
+            $vaultDir = hv_vault_dir(DH_ROOT) ?? '';
+        } elseif (function_exists('hv_find_vault_dir')) {
+            $vaultDir = hv_find_vault_dir(DH_ROOT) ?? '';
+        } else {
+            $vaultDir = '';
+        }
     }
     $path = ($vaultDir !== '' ? rtrim($vaultDir, '/') . '/gh-standby.json' : '');
     if ($path === '' || !is_file($path)) {
