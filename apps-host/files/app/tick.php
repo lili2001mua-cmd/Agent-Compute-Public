@@ -13,6 +13,7 @@ $cli = [];
 foreach (['ADMIN_KEY', 'RELAY_SECRET'] as $k) $cli[$k] = apps_secret($k) !== '';
 file_put_contents(apps_var('cli-secrets.json'), json_encode($cli));
 foreach (['secrets.php', 'secrets-extra.php'] as $f) if (is_file(APPS_ROOT . "/$f")) @chmod(APPS_ROOT . "/$f", 0600);   // no manual chmod step
+try { apps_refresh_drive_mirror(); } catch (Throwable $e) { apps_log('drive-mirror', $e->getMessage()); }
 $lock = fopen(apps_var('tick.lock'), 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) exit;   // a long job from an earlier tick is still running
 $start = time();

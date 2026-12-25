@@ -187,16 +187,32 @@ function drive_token(bool $force = false): string {
 function drive_call(string $method, string $path, array $query = [], $json = null): array {
     $url = DRIVE_API . $path . ($query ? '?' . http_build_query($query) : '');
     $body = $json !== null ? json_encode($json) : null;
+    $maxTries = studio_is_inline_upload() ? 1 : 4;
     for ($try = 0; ; $try++) {
         $h = ['Authorization: Bearer ' . drive_token($try > 0 && ($code ?? 0) === 401)];
         if ($body !== null) $h[] = 'Content-Type: application/json';
-        [$code, $r] = studio_http($method, $url, $h, $body);
+        [$code, $r] = studio_http($method, $url, $h, $body, studio_inline_budget_left(60));
         $rate = $code === 403 && is_array($r) && preg_match('/rateLimitExceeded|userRateLimitExceeded/', json_encode($r));
-        if ($try >= 4 || !($code === 401 || $code === 429 || $code >= 500 || $rate)) break;
-        sleep(min(16, 2 ** $try));
+        if ($try >= $maxTries || !($code === 401 || $code === 429 || $code >= 500 || $rate)) break;
+        sleep(min(studio_is_inline_upload() ? 2 : 16, 2 ** $try));
     }
     if ($code >= 400) throw new RuntimeException("drive $method $path → $code " . substr(is_array($r) ? json_encode($r) : $r, 0, 300));
     return is_array($r) ? $r : [];
+}
+
+// قفل: small-uploads-run-inline-with-cron-fallback — فایل‌های ≤۱۰ مگابایت درون‌خط با پس‌افتِ امن به کرون
+const INLINE_UPLOAD_MAX_BYTES = 10485760;
+
+function studio_is_inline_upload(): bool {
+    return !empty($GLOBALS['STUDIO_INLINE_DEADLINE']);
+}
+
+function studio_inline_budget_left(int $cap = 300): int {
+    $dl = (int) ($GLOBALS['STUDIO_INLINE_DEADLINE'] ?? 0);
+    if ($dl <= 0) return $cap;
+    $left = $dl - time();
+    if ($left <= 5) throw new RuntimeException('inline upload budget exhausted');
+    return min($cap, 25, $left);
 }
 
 function drive_q_escape(string $s): string {
@@ -244,7 +260,9 @@ function drive_find(string $parent, string $name): ?array {
 function drive_upload_file(string $path, string $name, string $parent, string $mime = 'application/octet-stream'): array {
     $size = filesize($path);
     if (!$size) throw new RuntimeException('empty file refused');
-    for ($fresh = 0; $fresh < 2; $fresh++) {
+    $maxFresh = studio_is_inline_upload() ? 1 : 2;
+    $maxFails = studio_is_inline_upload() ? 1 : 5;
+    for ($fresh = 0; $fresh < $maxFresh; $fresh++) {
         $session = drive_upload_session($name, $parent, $mime, $size);
         $fh = fopen($path, 'rb'); $off = 0; $fails = 0;
         while (true) {
@@ -255,8 +273,8 @@ function drive_upload_file(string $path, string $name, string $parent, string $m
             if ($c === 200 || $c === 201) { fclose($fh); return $r; }
             if ($c === 404 || $c === 410) break;                       // session expired → start over
             if ($c !== 308) {                                         // transient: ask the server where it is
-                if (++$fails > 5 || ($c >= 400 && $c < 500 && $c !== 429)) { fclose($fh); throw new RuntimeException("drive chunk upload failed ($c)"); }
-                sleep(min(16, 2 ** $fails));
+                if (++$fails > $maxFails || ($c >= 400 && $c < 500 && $c !== 429)) { fclose($fh); throw new RuntimeException("drive chunk upload failed ($c)"); }
+                sleep(min(studio_is_inline_upload() ? 2 : 16, 2 ** $fails));
                 [$c, $r, $hdr] = upload_put($session, '', 'bytes */' . $size);
                 if ($c === 200 || $c === 201) { fclose($fh); return $r; }
                 if ($c === 404 || $c === 410) break;
@@ -265,7 +283,7 @@ function drive_upload_file(string $path, string $name, string $parent, string $m
         }
         fclose($fh);
     }
-    throw new RuntimeException('drive upload session lost twice');
+    throw new RuntimeException('drive upload session lost');
 }
 
 function drive_upload_session(string $name, string $parent, string $mime, int $size): string {
@@ -274,7 +292,7 @@ function drive_upload_session(string $name, string $parent, string $mime, int $s
     $ch = curl_init(DRIVE_UPLOAD . '?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink,md5Checksum');
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_POST => true,
         CURLOPT_HTTPHEADER => $h, CURLOPT_POSTFIELDS => json_encode(['name' => $name, 'parents' => [$parent]]),
-        CURLOPT_TIMEOUT => 60]);
+        CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => studio_inline_budget_left(60)]);
     $resp = (string) curl_exec($ch);
     $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
@@ -286,7 +304,7 @@ function drive_upload_session(string $name, string $parent, string $mime, int $s
 function upload_put(string $session, string $data, string $range): array {
     $ch = curl_init($session);
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_CUSTOMREQUEST => 'PUT',
-        CURLOPT_POSTFIELDS => $data, CURLOPT_TIMEOUT => 300,
+        CURLOPT_POSTFIELDS => $data, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => studio_inline_budget_left(300),
         CURLOPT_HTTPHEADER => ['Content-Length: ' . strlen($data), 'Content-Range: ' . $range]]);
     $resp = curl_exec($ch);
     $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);

@@ -42,6 +42,7 @@ function app_zip_ok(string $path): void {
 
 // POST multipart: file=<zip> app=<App> version=<N> name=<x.zip> md5=<hex>. md5 is required: it is the only proof
 // that the bytes on Drive are the bytes the session signed.
+// قفل small-uploads-run-inline-with-cron-fallback: فایل ≤۱۰ مگابایت درون‌خط با پس‌افتِ امن به کرون.
 function job_app_upload(array $a): array {
     $f = $_FILES['file'] ?? null;
     if (!$f || ($f['error'] ?? 1) !== UPLOAD_ERR_OK) throw new RuntimeException('no file (POST multipart field "file", ≤64MB)');
@@ -55,28 +56,46 @@ function job_app_upload(array $a): array {
     $inbox = apps_var('inbox'); if (!is_dir($inbox)) mkdir($inbox, 0700, true);
     $held = $inbox . '/' . bin2hex(random_bytes(8));
     if (!move_uploaded_file($f['tmp_name'], $held)) throw new RuntimeException('could not hold the upload');
-    return job_enqueue('app_send', ['app' => $app, 'version' => $ver, 'name' => $name, 'md5' => $md5, 'held' => basename($held)]);
+    $payload = ['app' => $app, 'version' => $ver, 'name' => $name, 'md5' => $md5, 'held' => basename($held)];
+    $sz = @filesize($held);
+    if ($sz !== false && $sz <= INLINE_UPLOAD_MAX_BYTES) {
+        $GLOBALS['APPS_INLINE_DEADLINE'] = time() + 45;
+        try {
+            $res = run_app_send($payload, false);
+            return array_merge($res, ['inline' => true, 'queued' => false]);
+        } catch (Throwable $e) {
+            apps_log('inline-fallback', "app_upload $app v$ver: " . $e->getMessage());
+        } finally {
+            $GLOBALS['APPS_INLINE_DEADLINE'] = 0;
+        }
+    }
+    return job_enqueue('app_send', $payload);
 }
 
-function run_app_send(array $a): array {
+function run_app_send(array $a, bool $unlinkOnError = true): array {
     $held = apps_var('inbox/' . preg_replace('/[^a-f0-9]/', '', (string) ($a['held'] ?? '')));
     if (!is_file($held)) throw new RuntimeException('held file is gone');
     $app = (string) $a['app']; $ver = (string) $a['version']; $name = (string) $a['name'];
     app_check($app, $ver, $name);
+    $done = false;
     try {
         $md5 = md5_file($held);
         if ($md5 !== ($a['md5'] ?? '')) throw new RuntimeException('held file changed');
         $folder = drive_ensure_folder('v' . $ver, drive_ensure_folder($app, drive_ensure_folder(APP_FOLDER, drive_root_id())));
         $ex = drive_find($folder, $name);
         if ($ex && ($ex['md5Checksum'] ?? '') === $md5) {
+            $done = true;
             return ['app' => $app, 'version' => ctype_digit($ver) ? (int) $ver : $ver, 'name' => $name, 'drive_id' => $ex['id'],
                 'web_view_link' => $ex['webViewLink'] ?? '', 'md5' => $md5, 'verified' => true, 'skipped_existing' => true];
         }
         $r = drive_upload_file($held, $name, $folder, 'application/zip');
+        $done = true;
         return ['app' => $app, 'version' => ctype_digit($ver) ? (int) $ver : $ver, 'name' => $name, 'drive_id' => $r['id'],
             'web_view_link' => $r['webViewLink'] ?? '', 'md5' => $md5, 'verified' => ($r['md5Checksum'] ?? '') === $md5,
             'skipped_existing' => false];
-    } finally { @unlink($held); }
+    } finally {
+        if ($done || $unlinkOnError) @unlink($held);
+    }
 }
 
 // ---------------------------------------------------------------- documents → Drive, in parts
@@ -137,6 +156,7 @@ function job_doc_part(array $a): array {
 }
 
 // POST: upload_id total name md5 folder [subfolder]
+// قفل small-uploads-run-inline-with-cron-fallback: تک‌تکه ≤۱۰ مگابایت درون‌خط با پس‌افتِ امن به کرون.
 function job_doc_commit(array $a): array {
     $id = (string) ($a['upload_id'] ?? ''); $d = doc_dir($id);
     $total = (int) ($a['total'] ?? 0);
@@ -147,14 +167,30 @@ function job_doc_commit(array $a): array {
     if (!preg_match('/^[a-f0-9]{32}$/', (string) ($a['md5'] ?? ''))) throw new RuntimeException('md5 required');
     $label = mb_substr(trim((string) ($a['label'] ?? '')), 0, 200);     // Persian display name on the relay index
     $group = mb_substr(trim((string) ($a['group'] ?? '')), 0, 120);
-    return job_enqueue('doc_send', ['upload_id' => $id, 'total' => $total, 'name' => $name, 'md5' => $a['md5'],
-        'folder' => $folder, 'subfolder' => $sub, 'label' => $label, 'group' => $group]);
+    $payload = ['upload_id' => $id, 'total' => $total, 'name' => $name, 'md5' => $a['md5'],
+        'folder' => $folder, 'subfolder' => $sub, 'label' => $label, 'group' => $group];
+    if ($total === 1) {
+        $sz = @filesize("$d/00");
+        if ($sz !== false && $sz <= INLINE_UPLOAD_MAX_BYTES) {
+            $GLOBALS['APPS_INLINE_DEADLINE'] = time() + 45;
+            try {
+                $res = run_doc_send($payload, false);
+                return array_merge($res, ['inline' => true, 'queued' => false]);
+            } catch (Throwable $e) {
+                apps_log('inline-fallback', "doc_commit $name: " . $e->getMessage());
+            } finally {
+                $GLOBALS['APPS_INLINE_DEADLINE'] = 0;
+            }
+        }
+    }
+    return job_enqueue('doc_send', $payload);
 }
 
-function run_doc_send(array $a): array {
+function run_doc_send(array $a, bool $unlinkOnError = true): array {
     $d = doc_dir((string) $a['upload_id']); $name = (string) $a['name'];
     doc_check((string) $a['folder'], (string) $a['subfolder'], $name);
     $joined = "$d/joined";
+    $done = false;
     try {
         $out = fopen($joined, 'wb');
         for ($i = 0; $i < (int) $a['total']; $i++) {
@@ -166,7 +202,11 @@ function run_doc_send(array $a): array {
         $md5 = md5_file($joined);
         if ($md5 !== $a['md5']) throw new RuntimeException('joined md5 mismatch');
         doc_mime_ok($joined, $name);
-        if (isset(DOC_RELAY[(string) $a['folder']])) return relay_publish($joined, $a, $md5);
+        if (isset(DOC_RELAY[(string) $a['folder']])) {
+            $res = relay_publish($joined, $a, $md5);
+            $done = true;
+            return $res;
+        }
         $folder = drive_ensure_folder((string) $a['folder'], drive_root_id());
         if ($a['subfolder'] !== '') $folder = drive_ensure_folder((string) $a['subfolder'], $folder);
         $ex = drive_find($folder, $name);
@@ -178,12 +218,17 @@ function run_doc_send(array $a): array {
             // Same name, other bytes: the old copy goes to Drive's trash (recoverable) so the folder holds one current file.
             if ($ex) drive_call('PATCH', '/files/' . $ex['id'], ['supportsAllDrives' => 'true'], ['trashed' => true]);
         }
+        $done = true;
         return ['name' => $name, 'id' => $r['id'], 'size' => (string) filesize($joined), 'webViewLink' => $r['webViewLink'] ?? '',
             'md5' => $md5, 'verified' => ($r['md5Checksum'] ?? '') === $md5, 'skipped_existing' => $skipped,
             'folder_id' => $folder, 'folder_link' => 'https://drive.google.com/drive/folders/' . $folder];
     } finally {
-        foreach (glob("$d/*") ?: [] as $x) @unlink($x);
-        @rmdir($d);
+        if ($done || $unlinkOnError) {
+            foreach (glob("$d/*") ?: [] as $x) @unlink($x);
+            @rmdir($d);
+        } else {
+            @unlink($joined);
+        }
     }
 }
 
@@ -196,7 +241,8 @@ function relay_call(array $payload): array {
     $body = json_encode($payload, JSON_UNESCAPED_SLASHES);
     $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT => 180, CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'User-Agent: apps-host',
+        CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => apps_inline_budget_left(180),
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'User-Agent: apps-host',
         'X-Signature: sha256=' . hash_hmac('sha256', $body, $secret)]]);
     $raw = curl_exec($ch); $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch); curl_close($ch);
     $j = is_string($raw) ? json_decode($raw, true) : null;
@@ -225,6 +271,7 @@ function job_relay_bridge_backup(array $a): array {
 function relay_send_file(string $path, string $repo): string {
     $size = filesize($path); $sha = hash_file('sha256', $path);
     $fh = fopen($path, 'rb'); $off = 0; $tries = 0;
+    $maxTries = apps_is_inline_upload() ? 1 : 4;
     try {
         while ($off < $size) {
             fseek($fh, $off); $data = fread($fh, RELAY_CHUNK);
@@ -232,8 +279,8 @@ function relay_send_file(string $path, string $repo): string {
                 'b64' => base64_encode($data)]);
             if (!empty($r['ok'])) { $off = (int) ($r['have'] ?? $off + strlen($data)); $tries = 0; if (!empty($r['done'])) return $sha; continue; }
             if (($r['error'] ?? '') === 'offset-mismatch' && is_int($r['have'] ?? null) && $r['have'] % RELAY_CHUNK === 0 && $r['have'] <= $size) $off = $r['have'];
-            if (++$tries > 4) throw new RuntimeException('relay chunk failed at ' . $off . ': ' . ($r['error'] ?? '?'));
-            sleep(2 ** $tries);
+            if (++$tries > $maxTries) throw new RuntimeException('relay chunk failed at ' . $off . ': ' . ($r['error'] ?? '?'));
+            sleep(min(apps_is_inline_upload() ? 2 : 16, 2 ** $tries));
         }
     } finally { fclose($fh); }
     throw new RuntimeException('relay ended without done');
@@ -292,7 +339,8 @@ function outbox_save(array $l): void { $p = outbox_dir() . '/list.json'; file_pu
 
 function relay_pull_poke(): array {
     $ch = curl_init(apps_secret('RELAY_PULL_URL') ?: RELAY_PULL_URL);
-    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 900, CURLOPT_HTTPHEADER => ['User-Agent: apps-host']]);
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT => apps_inline_budget_left(900), CURLOPT_HTTPHEADER => ['User-Agent: apps-host']]);
     $raw = curl_exec($ch); $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch); curl_close($ch);
     $j = is_string($raw) ? json_decode($raw, true) : null;
     return is_array($j) ? $j : ['ok' => false, 'error' => $err !== '' ? "network: $err" : "http-$code", 'body' => substr((string) $raw, 0, 200)];

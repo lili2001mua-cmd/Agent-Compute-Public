@@ -107,6 +107,7 @@ function asset_put(string $kind, string $local, string $name): array {
 
 // POST multipart: file=<media> kind=<kind> name=<name> [md5=<hex>]. Provenance checks run in the
 // Claude session BEFORE upload (they need python, numpy and the audio library). Nothing lands under public_html.
+// قفل small-uploads-run-inline-with-cron-fallback: فایل ≤۱۰ مگابایت درون‌خط با پس‌افتِ امن به کرون.
 function job_asset_upload(array $a): array {
     $kind = (string) ($a['kind'] ?? ''); $f = $_FILES['file'] ?? null;
     if (!$f || ($f['error'] ?? 1) !== UPLOAD_ERR_OK) throw new RuntimeException('no file (POST multipart field "file", ≤64MB)');
@@ -115,19 +116,37 @@ function job_asset_upload(array $a): array {
     if (!is_uploaded_file($f['tmp_name'])) throw new RuntimeException('not an upload');
     asset_mime_ok($f['tmp_name'], $name);
     if (($a['md5'] ?? '') !== '' && md5_file($f['tmp_name']) !== $a['md5']) throw new RuntimeException('md5 mismatch in transit');
-    // The Drive leg can outlast a web request, so the file waits in var/inbox/ and the cron sends it.
     $inbox = studio_var('inbox'); if (!is_dir($inbox)) mkdir($inbox, 0700, true);
     $held = $inbox . '/' . bin2hex(random_bytes(8));
     if (!move_uploaded_file($f['tmp_name'], $held)) throw new RuntimeException('could not hold the upload');
-    return job_enqueue('asset_send', ['kind' => $kind, 'name' => $name, 'held' => basename($held)]);
+    $payload = ['kind' => $kind, 'name' => $name, 'held' => basename($held)];
+    $sz = @filesize($held);
+    if ($sz !== false && $sz <= INLINE_UPLOAD_MAX_BYTES) {
+        $GLOBALS['STUDIO_INLINE_DEADLINE'] = time() + 45;
+        try {
+            $res = run_asset_send($payload, false);
+            return array_merge($res, ['inline' => true, 'queued' => false]);
+        } catch (Throwable $e) {
+            studio_log('inline-fallback', "asset_upload $kind/$name: " . $e->getMessage());
+        } finally {
+            $GLOBALS['STUDIO_INLINE_DEADLINE'] = 0;
+        }
+    }
+    return job_enqueue('asset_send', $payload);
 }
 
-function run_asset_send(array $a): array {
+function run_asset_send(array $a, bool $unlinkOnError = true): array {
     $held = studio_var('inbox/' . preg_replace('/[^a-f0-9]/', '', (string) ($a['held'] ?? '')));
     if (!is_file($held)) throw new RuntimeException('held file is gone');
     asset_check((string) $a['kind'], (string) $a['name']);
-    try { return asset_put((string) $a['kind'], $held, (string) $a['name']); }
-    finally { @unlink($held); }
+    $done = false;
+    try {
+        $res = asset_put((string) $a['kind'], $held, (string) $a['name']);
+        $done = true;
+        return $res;
+    } finally {
+        if ($done || $unlinkOnError) @unlink($held);
+    }
 }
 
 // SSRF guard for a caller-supplied URL: https only, the name must resolve to public addresses only, and the

@@ -112,11 +112,58 @@ function apps_http(string $method, string $url, array $headers = [], $body = nul
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
+// قفل: small-uploads-run-inline-with-cron-fallback — فایل‌های ≤۱۰ مگابایت درون‌خط با پس‌افتِ امن به کرون
+const INLINE_UPLOAD_MAX_BYTES = 10485760;
+
+function apps_is_inline_upload(): bool {
+    return !empty($GLOBALS['APPS_INLINE_DEADLINE']);
+}
+
+function apps_inline_budget_left(int $cap = 300): int {
+    $dl = (int) ($GLOBALS['APPS_INLINE_DEADLINE'] ?? 0);
+    if ($dl <= 0) return $cap;
+    $left = $dl - time();
+    if ($left <= 5) throw new RuntimeException('inline upload budget exhausted');
+    return min($cap, 25, $left);
+}
+
+function apps_drive_mirror_path(): string {
+    return apps_var('drive-token-mirror.json');
+}
+
+function apps_write_drive_mirror(string $tok, int $exp, string $root): void {
+    $mirror = apps_drive_mirror_path();
+    $tmp = "$mirror.tmp." . getmypid();
+    if (@file_put_contents($tmp, json_encode(['tok' => $tok, 'exp' => $exp, 'root' => $root])) !== false) {
+        @chmod($tmp, 0600);
+        @rename($tmp, $mirror);
+    }
+}
+
+// CLI-only (tick.php, before flock): keep a short-lived access-token mirror inside apps-host's own open_basedir
+// (access token + root id only; never refresh_token or client_secret) so small web uploads can run inline.
+function apps_refresh_drive_mirror(): void {
+    if (PHP_SAPI !== 'cli') return;
+    $m = @json_decode((string) @file_get_contents(apps_drive_mirror_path()), true);
+    if (is_array($m) && !empty($m['tok']) && !empty($m['root']) && ($m['exp'] ?? 0) > time() + 600) return;
+    hohe_backup_drive(APPS_ROOT, true);
+}
 
 // ---- the holding's only Drive account (since 1405-08-13): the studio host's default account (BACKUP).
 // Its client and refresh token live only in studio.hohedoc.ir/var (0600, same server account); no host keeps
 // its own Google key any more. Returns [access_token, expires_at, root_id] or throws.
 function hohe_backup_drive(string $siteRoot, bool $force = false): array {
+    $mirrorPath = apps_drive_mirror_path();
+    if (PHP_SAPI !== 'cli') {
+        if (!$force) {
+            $m = @json_decode((string) @file_get_contents($mirrorPath), true);
+            if (is_array($m) && !empty($m['tok']) && !empty($m['root']) && ($m['exp'] ?? 0) > time() + 60) {
+                return [$m['tok'], (int) $m['exp'], (string) $m['root']];
+            }
+        }
+        if ($force) @unlink($mirrorPath);
+        throw new RuntimeException($force ? 'web inline drive token rejected — fallback to cron' : 'web inline drive token mirror unavailable — fallback to cron');
+    }
     $parent = dirname(realpath($siteRoot) ?: $siteRoot);
     $selfDom = basename(realpath($siteRoot) ?: $siteRoot);
     $cands = [];
@@ -131,7 +178,10 @@ function hohe_backup_drive(string $siteRoot, bool $force = false): array {
     if (!is_array($d) || empty($d['account']) || empty($d['root'])) throw new RuntimeException('studio host has no default Drive account');
     $cache = "$sv/drive-token-shared.json";
     $c = @json_decode((string) @file_get_contents($cache), true);
-    if (!$force && is_array($c) && ($c['exp'] ?? 0) > time() + 120) return [$c['tok'], $c['exp'], $d['root']];
+    if (!$force && is_array($c) && ($c['exp'] ?? 0) > time() + 120) {
+        apps_write_drive_mirror((string) $c['tok'], (int) $c['exp'], (string) $d['root']);
+        return [$c['tok'], $c['exp'], $d['root']];
+    }
     $cl = @json_decode((string) @file_get_contents("$sv/drive-web-client.json"), true);
     $ac = @json_decode((string) @file_get_contents("$sv/drive-accounts/" . preg_replace('/[^A-Z0-9_]/', '', $d['account']) . '.json'), true);
     if (empty($cl['id']) || empty($cl['secret']) || empty($ac['refresh_token'])) throw new RuntimeException('BACKUP credentials missing on studio host');
@@ -142,6 +192,7 @@ function hohe_backup_drive(string $siteRoot, bool $force = false): array {
     if (empty($r['access_token'])) throw new RuntimeException('google refused the BACKUP refresh');
     $exp = time() + (int) ($r['expires_in'] ?? 3000);
     file_put_contents("$cache.tmp", json_encode(['tok' => $r['access_token'], 'exp' => $exp])); @chmod("$cache.tmp", 0600); rename("$cache.tmp", $cache);
+    apps_write_drive_mirror((string) $r['access_token'], $exp, (string) $d['root']);
     return [$r['access_token'], $exp, $d['root']];
 }
 
@@ -152,13 +203,18 @@ function drive_token(bool $force = false): string { return hohe_backup_drive(APP
 function drive_call(string $method, string $path, array $query = [], $json = null): array {
     $url = DRIVE_API . $path . ($query ? '?' . http_build_query($query) : '');
     $body = $json !== null ? json_encode($json) : null;
+    $maxTries = apps_is_inline_upload() ? 1 : 4;
     for ($try = 0; ; $try++) {
         $h = ['Authorization: Bearer ' . drive_token($try > 0 && ($code ?? 0) === 401)];
         if ($body !== null) $h[] = 'Content-Type: application/json';
-        [$code, $r] = apps_http($method, $url, $h, $body);
+        [$code, $r] = apps_http($method, $url, $h, $body, apps_inline_budget_left(60));
+        if (apps_is_inline_upload() && $code === 401) {
+            @unlink(apps_drive_mirror_path());
+            throw new RuntimeException('drive 401 in web inline mode — fallback to cron');
+        }
         $rate = $code === 403 && is_array($r) && preg_match('/rateLimitExceeded|userRateLimitExceeded/', json_encode($r));
-        if ($try >= 4 || !($code === 401 || $code === 429 || $code >= 500 || $rate)) break;
-        sleep(min(16, 2 ** $try));
+        if ($try >= $maxTries || !($code === 401 || $code === 429 || $code >= 500 || $rate)) break;
+        sleep(min(apps_is_inline_upload() ? 2 : 16, 2 ** $try));
     }
     if ($code >= 400) throw new RuntimeException("drive $method $path → $code " . substr(is_array($r) ? json_encode($r) : $r, 0, 300));
     return is_array($r) ? $r : [];
@@ -209,7 +265,9 @@ function drive_find(string $parent, string $name): ?array {
 function drive_upload_file(string $path, string $name, string $parent, string $mime = 'application/octet-stream'): array {
     $size = filesize($path);
     if (!$size) throw new RuntimeException('empty file refused');
-    for ($fresh = 0; $fresh < 2; $fresh++) {
+    $maxFresh = apps_is_inline_upload() ? 1 : 2;
+    $maxFails = apps_is_inline_upload() ? 1 : 5;
+    for ($fresh = 0; $fresh < $maxFresh; $fresh++) {
         $session = drive_upload_session($name, $parent, $mime, $size);
         $fh = fopen($path, 'rb'); $off = 0; $fails = 0;
         while (true) {
@@ -220,8 +278,8 @@ function drive_upload_file(string $path, string $name, string $parent, string $m
             if ($c === 200 || $c === 201) { fclose($fh); return $r; }
             if ($c === 404 || $c === 410) break;                       // session expired → start over
             if ($c !== 308) {                                         // transient: ask the server where it is
-                if (++$fails > 5 || ($c >= 400 && $c < 500 && $c !== 429)) { fclose($fh); throw new RuntimeException("drive chunk upload failed ($c)"); }
-                sleep(min(16, 2 ** $fails));
+                if (++$fails > $maxFails || ($c >= 400 && $c < 500 && $c !== 429)) { fclose($fh); throw new RuntimeException("drive chunk upload failed ($c)"); }
+                sleep(min(apps_is_inline_upload() ? 2 : 16, 2 ** $fails));
                 [$c, $r, $hdr] = upload_put($session, '', 'bytes */' . $size);
                 if ($c === 200 || $c === 201) { fclose($fh); return $r; }
                 if ($c === 404 || $c === 410) break;
@@ -230,7 +288,7 @@ function drive_upload_file(string $path, string $name, string $parent, string $m
         }
         fclose($fh);
     }
-    throw new RuntimeException('drive upload session lost twice');
+    throw new RuntimeException('drive upload session lost');
 }
 
 function drive_upload_session(string $name, string $parent, string $mime, int $size): string {
@@ -239,10 +297,11 @@ function drive_upload_session(string $name, string $parent, string $mime, int $s
     $ch = curl_init(DRIVE_UPLOAD . '?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink,md5Checksum');
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_POST => true,
         CURLOPT_HTTPHEADER => $h, CURLOPT_POSTFIELDS => json_encode(['name' => $name, 'parents' => [$parent]]),
-        CURLOPT_TIMEOUT => 60]);
+        CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => apps_inline_budget_left(60)]);
     $resp = (string) curl_exec($ch);
     $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
+    if ($code === 401 && apps_is_inline_upload()) @unlink(apps_drive_mirror_path());
     if ($code !== 200 || !preg_match('/^location:\s*(\S+)/mi', $resp, $m)) throw new RuntimeException("drive upload session failed ($code)");
     return $m[1];
 }
@@ -251,7 +310,7 @@ function drive_upload_session(string $name, string $parent, string $mime, int $s
 function upload_put(string $session, string $data, string $range): array {
     $ch = curl_init($session);
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_CUSTOMREQUEST => 'PUT',
-        CURLOPT_POSTFIELDS => $data, CURLOPT_TIMEOUT => 300,
+        CURLOPT_POSTFIELDS => $data, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => apps_inline_budget_left(300),
         CURLOPT_HTTPHEADER => ['Content-Length: ' . strlen($data), 'Content-Range: ' . $range]]);
     $resp = curl_exec($ch);
     $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
