@@ -1,5 +1,5 @@
 {
-  "version": "20261220184210",
+  "version": "20261225184132",
   "files": {
     "app/ai-routing.php": "ab10eb5e042186fc81f67b31507ae9b126f873956da2e0f5677a60e89692f94b",
     "app/ai-vault.php": "1007ae7e6f0379e3f8ff2e9885425536fa0d7b7687f85a401657a295511ae3c2",
@@ -10,11 +10,11 @@
     "app/github_backup.php": "ef9267baf1201a8359518b122104785ac0d822ff3c66bf6d8be99ff0908931fc",
     "app/github_migrate.php": "2096cf7e2dda677c52fe4eaf275d971e90b981467c3fdff8778e93643107a2c5",
     "app/hub_gate.php": "110e9ff91e9e1cc21e258ef17c97670cbb37a8eb46634fddc15dea95c9b4dd19",
-    "app/infra.php": "077afc0a01c5e52c865639017656dd79749fce08481f2744dc422f8f65befc4f",
+    "app/infra.php": "79b328a10df9991e91ce1a3b0151f209c9933735c6e5650bad5c599441c09a7d",
     "app/lib.php": "0fc8a3f88e68c44edaa0138efb2c929ba322dd89b97395aa5a20bc903832ce1d",
     "app/primary_anchor.php": "dbdefcc6d5fe2d4e193e7ef55abcd55b4a646f7cd4a42ab1a915a1bd08bd3403",
     "app/projects.php": "8e480f6faeca9f17a46cb36e677c8dd5f8d073f944359a4ac8a077e4448921f5",
-    "app/reports.php": "b2be6da1ee9fa7737b25c92ce39768fed2254433eb8542c91cde12069ea20508",
+    "app/reports.php": "3ab95d0a231c462a74cca3e5f87f3090ce0cfa2dace625f39d807e38439f14b6",
     "app/runner-auth.php": "73061cfc9d4cebc60b8daa06018c8b9c2cacd5ae93d8c644481f5f6d2adb8b10",
     "app/sessions.php": "eb4868486955dc6ab34255cae582a6f13047654435fec96be29412a26e50799f",
     "app/sizes.php": "1b91bab505f2e3f11ee4c72163959bedfcc77c667900c0ff453be9617c97b249",
@@ -22,7 +22,7 @@
     "app/toggle.php": "dfcdb8a12a8a67041a22b9ab4f6da08a145adf6e40ce5f9f04e57441b4cf9983",
     "app/vault-sync.php": "c3b1428185e234e42e0cbd937c144edbd29811e778bba9f800c597ff83b4fbbd",
     "public_html/.user.ini": "4c07d6086e6328825f4fc9eef918f111c4c2f8acb8cad19644002cb23f340cf8",
-    "public_html/api.php": "8baa11f80c741bef9990f0a5a06e5237309f06e28dd9f8f08ae1833fa4e634a0",
+    "public_html/api.php": "4035a35582226b3f6334cdc5d8ad0bedc24c5d12f643a93a7c1d8a5c22b2a0ba",
     "public_html/index.php": "4fa8f7581553f6668fd73ae1a0f6baa8c208ad0ba03dc9ec6c230653649cfc85",
     "public_html/runner.php": "a8795b0cd7b00b73167c323072aceaad2d606a9b643b1dfa0a22348acdddb982",
     "public_html/status.php": "d84273b4bc592ef993f236b4e3a7e269efe35cc3d01fc671fd09c804ea4b4c37"

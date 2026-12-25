@@ -223,10 +223,15 @@ function bus_tick(int $seconds = 285): void {
     $st['key'] = $keys !== null;
     if ($keys === null || ops_github_token() === '') { $st['at'] = time(); file_put_contents($stF, json_encode($st)); return; }
     $end = time() + $seconds;
+    $hasAron = is_file(__DIR__ . '/aron_bridge_watch.php');
+    if ($hasAron) require_once __DIR__ . '/aron_bridge_watch.php';
     while (time() < $end) {
         $st['polled_at'] = time();
         $n = bus_poll($keys, $st);
         file_put_contents($stF, json_encode($st));
+        if ($hasAron && function_exists('ops_aron_bridge_watch_tick')) {
+            try { ops_aron_bridge_watch_tick(false); } catch (Throwable $e) { ops_log('aron-bridge-bus: ' . substr($e->getMessage(), 0, 160)); }
+        }
         if ($n === 0) sleep(3);
     }
     flock($lock, LOCK_UN);

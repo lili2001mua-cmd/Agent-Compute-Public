@@ -54,7 +54,8 @@ if ($op === 'hub' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     // در Memory-Workflow/projects-hub/hub.json نگه می‌دارد + نشانیِ همان سشن. فقط‌خواندنی؛ کشِ ۶۰ ثانیه‌ای تا هر بازکردنِ اپ
     // دو فراخوانِ گیت‌هاب نسازد. سشن نوشته نمی‌شود، چیزی ساخته نمی‌شود.
     $c = ctl_json_read('hub.json', null);
-    if (!is_array($c) || (time() - (int) ($c['fetched'] ?? 0)) > 60) {
+    $forceHub = !empty($_GET['refresh']);
+    if ($forceHub || !is_array($c) || (time() - (int) ($c['fetched'] ?? 0)) > 10) {
         $raw = gh_file('Memory-Workflow/projects-hub/hub.json');
         $hub = $raw === null ? null : json_decode($raw, true);
         $ses = @json_decode((string) gh_file('Memory-Workflow/live-sessions/t-projects-hub/session.json'), true);

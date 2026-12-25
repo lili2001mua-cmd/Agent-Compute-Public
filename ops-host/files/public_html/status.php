@@ -46,5 +46,12 @@ echo json_encode([
         return ['checked_utc' => $x['checked_utc'] ?? null, 'diverged' => $x['diverged'] ?? [],
                 'verdicts' => array_map(fn($r) => $r['verdict'] ?? 'unknown', $x['subs'] ?? [])];
     })(),
+    'aron_bridge_watch' => (function () {
+        $x = @json_decode((string) @file_get_contents(ops_var('aron-bridge-watch.json')), true);
+        if (!is_array($x)) return null;
+        unset($x['req_etag']);
+        if (isset($x['checked_at'])) $x['age_s'] = time() - (int) $x['checked_at'];
+        return $x;
+    })(),
     'routines' => $rows,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);

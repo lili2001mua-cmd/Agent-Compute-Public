@@ -145,22 +145,27 @@ function reports_tick(): void {
     }
 }
 
-/** Return one chapter report: cron cache first, then live GitHub fetch when hintPath is valid (fresh chapter or pre-tick). */
-function report_get(string $code, string $hintPath = ''): ?array {
+/** Return one chapter report: fresh cache (<=15s) first, then live GitHub refresh when hintPath is valid so updates appear within <30s. */
+function report_get(string $code, string $hintPath = '', bool $force = false): ?array {
     if (!report_code_ok($code)) return null;
     $all = rep_read('reports.json', ['reports' => []]);
-    if (isset($all['reports'][$code]) && is_array($all['reports'][$code])) return $all['reports'][$code];
-    if ($hintPath !== '' && report_path_ok($hintPath, $code)) {
-        $raw = gh_file($hintPath);
+    $cached = (isset($all['reports'][$code]) && is_array($all['reports'][$code])) ? $all['reports'][$code] : null;
+    $fresh = $cached !== null && !$force && ((time() - (int) ($cached['at'] ?? 0)) <= 15);
+    if ($fresh) return $cached;
+    $fetchPath = ($hintPath !== '' && report_path_ok($hintPath, $code))
+        ? $hintPath
+        : (is_array($cached) && report_path_ok((string) ($cached['path'] ?? ''), $code) ? (string) $cached['path'] : '');
+    if ($fetchPath !== '') {
+        $raw = gh_file($fetchPath);
         if ($raw !== null) {
-            $doc = report_parse($code, $hintPath, $raw, time());
+            $doc = report_parse($code, $fetchPath, $raw, time());
             $all['reports'][$code] = $doc;
-            $all['at'] = $all['at'] ?? time();
+            $all['at'] = time();
             rep_write('reports.json', $all);
             return $doc;
         }
     }
-    return null;
+    return $cached;
 }
 
 /** Parity check on a local checkout of Agent-Project-Backup. */
