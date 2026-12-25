@@ -515,6 +515,20 @@ function aron_build_apk_receipt(array $job, string $jid, string $nowIso): array 
     ];
 }
 
+/** Drop a trigger file into sibling control.hohedoc.ir/var/aron-build-req/ so routine.hohe1.ir fires aron-build-apk within ~10s. */
+function aron_enqueue_build_trigger(string $jid, string $variant, ?string $baseRoot = null): bool {
+    $root = $baseRoot ?? (defined('OPS_ROOT') ? (string) realpath(OPS_ROOT) : '');
+    if ($root === '') return false;
+    $ctlVar = dirname($root) . '/control.hohedoc.ir/var';
+    if (!is_dir($ctlVar)) return false;
+    $qDir = $ctlVar . '/aron-build-req';
+    if (!is_dir($qDir)) @mkdir($qDir, 0750, true);
+    if (!is_dir($qDir)) return false;
+    $file = $qDir . '/' . time() . '-' . $jid . '.json';
+    $payload = json_encode(['job_id' => $jid, 'variant' => $variant, 'at' => time()], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    return @file_put_contents($file, $payload, LOCK_EX) !== false;
+}
+
 /** Process one pending request file end-to-end via GitHub API. */
 function aron_process_one_request(string $owner, string $fileName, array $job, ?callable $ghFn = null): array {
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
@@ -550,7 +564,14 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
 
     if ($jtype === 'build_apk') {
         $receipt = aron_build_apk_receipt($job, $jid, $nowIso);
-        $statusLabel = $receipt['status'] === 'queued' ? 'ثبت رسید و صف‌بندی ساخت APK' : 'رد درخواست ساخت APK نامعتبر';
+        if ($receipt['status'] === 'queued') {
+            $triggered = aron_enqueue_build_trigger($jid, (string) ($receipt['variant'] ?? 'athlete'));
+            $receipt['auto_dispatch_queued'] = $triggered;
+            if ($triggered) {
+                $receipt['message'] = 'درخواست ساخت APK روی دیده‌بان هاست آلمان دریافت و برای اجرای خودکار به دیسپچر ابری (routine.hohe1.ir → aron-build-apk) ارسال شد.';
+            }
+        }
+        $statusLabel = $receipt['status'] === 'queued' ? 'ثبت رسید و ارسال به صف ساخت خودکار APK' : 'رد درخواست ساخت APK نامعتبر';
         [$okCgpt, $cErr] = aron_gh_commit_files(
             $owner, 'ChatGPT-Agent-Backup',
             ["aron-workspace/ops-bridge/results/{$jid}.json" => json_encode($receipt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n"],

@@ -54,6 +54,8 @@ try { r_step3_fire(); } catch (Throwable $e) { r_log('step3-fire ' . substr($e->
 require_once __DIR__ . '/session-command-fire.php';
 try { r_session_command_fire(); } catch (Throwable $e) { r_log('session-command-fire ' . substr($e->getMessage(), 0, 200)); }
 try { r_session_command_watch(); } catch (Throwable $e) { r_log('session-command-watch ' . substr($e->getMessage(), 0, 200)); }
+require_once __DIR__ . '/aron-build-fire.php';
+try { r_aron_build_fire(); } catch (Throwable $e) { r_log('aron-build-fire ' . substr($e->getMessage(), 0, 200)); }
 
 // Daily "alive" at 09:xx Tehran: its absence is the alarm for a dead host.
 $day = r_tehran(time(), 'Y-m-d');
@@ -79,5 +81,6 @@ while (time() - $__t0 < $__poll - 10) {
     sleep(10);
     try { r_step3_fire(); } catch (Throwable $e) { r_log('step3-fire(poll) ' . substr($e->getMessage(), 0, 200)); }
     try { r_session_command_fire(); } catch (Throwable $e) { r_log('session-command-fire(poll) ' . substr($e->getMessage(), 0, 200)); }
+    try { r_aron_build_fire(); } catch (Throwable $e) { r_log('aron-build-fire(poll) ' . substr($e->getMessage(), 0, 200)); }
 }
 flock($lock, LOCK_UN);
