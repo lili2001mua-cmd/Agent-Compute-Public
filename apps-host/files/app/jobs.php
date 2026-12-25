@@ -335,7 +335,18 @@ const RELAY_PULL_URL = 'https://relay.liliumesorkh.ir/intake/pull.php';
 
 function outbox_dir(): string { $d = apps_var('outbox'); if (!is_dir($d)) mkdir($d, 0700, true); return $d; }
 function outbox_list(): array { return json_decode((string) @file_get_contents(outbox_dir() . '/list.json'), true) ?: []; }
-function outbox_save(array $l): void { $p = outbox_dir() . '/list.json'; file_put_contents("$p.tmp", json_encode(array_values($l), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)); rename("$p.tmp", $p); }
+function outbox_save(array $l): void {
+    $p = outbox_dir() . '/list.json';
+    $tmp = "$p.tmp." . getmypid();
+    file_put_contents($tmp, json_encode(array_values($l), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    rename($tmp, $p);
+}
+function outbox_update(callable $fn): void {
+    $lk = fopen(apps_var('outbox.lock'), 'c');
+    if ($lk) flock($lk, LOCK_EX);
+    try { outbox_save($fn(outbox_list())); }
+    finally { if ($lk) { flock($lk, LOCK_UN); fclose($lk); } }
+}
 
 function relay_pull_poke(): array {
     $ch = curl_init(apps_secret('RELAY_PULL_URL') ?: RELAY_PULL_URL);
@@ -357,13 +368,15 @@ function relay_publish(string $joined, array $a, string $md5): array {
         relay_index_add($dest, $row);
     } else {
         if (!copy($joined, outbox_dir() . "/$sha")) throw new RuntimeException('outbox write failed');
-        $l = array_filter(outbox_list(), fn($r) => ($r['href'] ?? '') !== $href || ($r['dest'] ?? '') !== $dest);
-        $l[] = $row + ['dest' => $dest, 'at' => time()];
-        outbox_save($l);
+        outbox_update(function (array $cur) use ($href, $dest, $row): array {
+            $l = array_filter($cur, fn($r) => ($r['href'] ?? '') !== $href || ($r['dest'] ?? '') !== $dest);
+            $l[] = $row + ['dest' => $dest, 'at' => time()];
+            return $l;
+        });
         $r = relay_pull_poke();
         $filed = array_column($r['done'] ?? [], 'sha256', 'href');
         if (($filed[$href] ?? '') !== $sha) throw new RuntimeException('relay did not file ' . $href . ': ' . json_encode($r['failed'] ?? $r['error'] ?? $r, JSON_UNESCAPED_UNICODE));
-        outbox_save(array_filter(outbox_list(), fn($x) => ($x['sha256'] ?? '') !== $sha));
+        outbox_update(fn(array $cur) => array_filter($cur, fn($x) => ($x['sha256'] ?? '') !== $sha));
         @unlink(outbox_dir() . "/$sha");
     }
     $url = 'https://relay.liliumesorkh.ir/' . $dest . '/' . $href;
