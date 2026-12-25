@@ -53,6 +53,29 @@ $ok('healthy → daily cadence skips', ($t['skipped'] ?? '') === 'fresh');
 $state = json_decode((string) file_get_contents(ops_var('sync-watch.json')), true);
 $ok('state file holds verdicts only (no values)', is_array($state) && !isset($state['subs']['sites']['keys']));
 
+// github_warm_standby three-state watch
+$nowTs = 1798230000;
+$freshUtc = gmdate('c', $nowTs - 3600);
+$staleUtc = gmdate('c', $nowTs - 200000);
+$ok('warm-standby missing → unknown (never synced)', ops_sync_watch_warm_standby(null, null, $nowTs)['verdict'] === 'unknown');
+$ok('warm-standby healthy & fresh → synced', ops_sync_watch_warm_standby(
+    ['github_warm_standby' => ['ok' => true, 'owner' => 'liliumesorkh-art', 'repos_synced' => 12, 'repos_failed' => 0, 'repos_quarantined' => 0, 'utc' => $freshUtc]],
+    null, $nowTs
+)['verdict'] === 'synced');
+$ok('warm-standby quarantine → diverged', ops_sync_watch_warm_standby(
+    ['github_warm_standby' => ['ok' => true, 'owner' => 'liliumesorkh-art', 'repos_synced' => 11, 'repos_failed' => 0, 'repos_quarantined' => 1, 'utc' => $freshUtc]],
+    null, $nowTs
+)['verdict'] === 'diverged');
+$ok('warm-standby stale > 48h → diverged', ops_sync_watch_warm_standby(
+    ['github_warm_standby' => ['ok' => true, 'owner' => 'liliumesorkh-art', 'repos_synced' => 12, 'repos_failed' => 0, 'repos_quarantined' => 0, 'utc' => $staleUtc]],
+    null, $nowTs
+)['verdict'] === 'diverged');
+$rGwsDiv = ops_sync_watch_run($mk(['sites.hohe1.ir' => [
+    'deployed' => ['version' => '1'], 'vault' => ['keys' => ['A']],
+    'github_warm_standby' => ['ok' => false, 'owner' => 'liliumesorkh-art', 'repos_failed' => 1, 'utc' => $freshUtc],
+]]), $nowTs);
+$ok('run() flags github-warm-standby divergence for Telegram alert', in_array('github-warm-standby', $rGwsDiv['diverged'], true));
+
 exec('rm -rf ' . escapeshellarg(OPS_ROOT));
 echo $bad === 0 ? "✅ test-sync-watch green\n" : "⛔ $bad failing\n";
 exit($bad === 0 ? 0 : 1);

@@ -57,21 +57,73 @@ function ops_sync_watch_fold(array $verdicts): string {
     return 'synced';
 }
 
-/** @return array{subs: array, diverged: string[], checked_at: int} */
+/** Pure: evaluate github_warm_standby from the two sites status payloads into synced | diverged | unknown. */
+function ops_sync_watch_warm_standby(?array $a, ?array $b, int $now): array {
+    $best = null;
+    $bestTs = -1;
+    foreach ([$a, $b] as $st) {
+        if (!is_array($st) || !is_array($st['github_warm_standby'] ?? null)) continue;
+        $gws = $st['github_warm_standby'];
+        $utc = (string) ($gws['utc'] ?? '');
+        $ts = $utc !== '' ? (strtotime($utc) ?: 0) : 0;
+        if ($ts >= $bestTs) {
+            $bestTs = $ts;
+            $best = $gws;
+        }
+    }
+    if ($best === null) {
+        return ['verdict' => 'unknown', 'reason' => 'no_report'];
+    }
+    if (($best['enabled'] ?? true) === false) {
+        return ['verdict' => 'unknown', 'reason' => (string) ($best['reason'] ?? 'disabled')];
+    }
+    $owner = (string) ($best['owner'] ?? '');
+    $failed = (int) ($best['repos_failed'] ?? 0);
+    $quar = (int) ($best['repos_quarantined'] ?? 0);
+    $synced = (int) ($best['repos_synced'] ?? 0);
+    $utc = (string) ($best['utc'] ?? '');
+    $base = [
+        'owner'             => $owner,
+        'repos_synced'      => $synced,
+        'repos_failed'      => $failed,
+        'repos_quarantined' => $quar,
+        'utc'               => $utc,
+    ];
+    if (empty($best['ok']) || $failed > 0 || $quar > 0) {
+        return ['verdict' => 'diverged', 'reason' => (string) ($best['error'] ?? 'sync_or_quarantine_issue')] + $base;
+    }
+    if ($bestTs > 0 && ($now - $bestTs) > 172800) {
+        return ['verdict' => 'diverged', 'reason' => 'stale_over_48h'] + $base;
+    }
+    return ['verdict' => 'synced', 'reason' => 'ok'] + $base;
+}
+
+/** @return array{subs: array, github_warm_standby: array, diverged: string[], checked_at: int} */
 function ops_sync_watch_run(?callable $fetchFn = null, ?int $now = null): array {
     $fetchFn = $fetchFn ?? 'ops_sync_watch_fetch';
+    $now = $now ?? time();
     $subs = [];
+    $sitesA = null;
+    $sitesB = null;
     foreach (OPS_SYNC_WATCH_SUBS as $sub) {
         [$a, $b] = [
             $fetchFn("https://$sub." . OPS_SYNC_WATCH_BRIDGES[0] . '/status.php'),
             $fetchFn("https://$sub." . OPS_SYNC_WATCH_BRIDGES[1] . '/status.php'),
         ];
+        if ($sub === 'sites') {
+            $sitesA = $a;
+            $sitesB = $b;
+        }
         $code = ($a && $b) ? ops_sync_watch_compare(ops_sync_watch_version($a), ops_sync_watch_version($b)) : 'unknown';
         $keys = ($a && $b) ? ops_sync_watch_compare(ops_sync_watch_keys($a), ops_sync_watch_keys($b)) : 'unknown';
         $subs[$sub] = ['code' => $code, 'vault_keys' => $keys, 'verdict' => ops_sync_watch_fold([$code, $keys])];
     }
+    $gws = ops_sync_watch_warm_standby($sitesA, $sitesB, $now);
     $div = array_keys(array_filter($subs, fn($r) => $r['verdict'] === 'diverged'));
-    return ['subs' => $subs, 'diverged' => $div, 'checked_at' => $now ?? time()];
+    if ($gws['verdict'] === 'diverged') {
+        $div[] = 'github-warm-standby';
+    }
+    return ['subs' => $subs, 'github_warm_standby' => $gws, 'diverged' => $div, 'checked_at' => $now];
 }
 
 function ops_sync_watch_tick(?callable $fetchFn = null, ?callable $notifyFn = null, ?int $now = null): array {
