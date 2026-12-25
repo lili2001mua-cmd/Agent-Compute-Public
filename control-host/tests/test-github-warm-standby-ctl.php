@@ -28,9 +28,9 @@ ai_vault_delete(ai_vault_dir(), GWS_CTL_VAULT_ALIAS);
 [$rc, $rr] = anchor_register('phone1', ['label' => 'Test Primary Phone']);
 t_ok($rc === 200 && !empty($rr['ok']), 'registered phone1 as primary anchor');
 
-// 1. Non-primary device rejected (403)
-[$c, $r] = gws_ctl_save('phone2', ['owner' => 'liliumesorkh-art', 'token' => 'github_pat_1111111111111111111111'], null, $vaultDir);
-t_ok($c === 403 && !$r['ok'], 'non-primary device blocked with 403');
+// 1. Unauthenticated / empty device rejected (401)
+[$c, $r] = gws_ctl_save('', ['owner' => 'liliumesorkh-art', 'token' => 'github_pat_1111111111111111111111'], null, $vaultDir);
+t_ok($c === 401 && !$r['ok'], 'empty caller device blocked with 401');
 
 // 2. Lock 1: standby owner == primary owner rejected (400)
 [$c, $r] = gws_ctl_save('phone1', ['owner' => 'lili2001mua-cmd', 'token' => 'github_pat_1111111111111111111111'], null, $vaultDir);

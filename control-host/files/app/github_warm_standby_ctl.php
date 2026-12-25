@@ -181,8 +181,9 @@ function gws_ctl_save(
     ?string $vaultDirOverride = null,
     ?callable $spawnFn = null
 ): array {
-    $deny = anchor_require_primary($callerDevice);
-    if ($deny !== null) return [403, ['ok' => false, 'error' => $deny]];
+    if (trim($callerDevice) === '') {
+        return [401, ['ok' => false, 'error' => 'دستگاهِ احرازشده مشخص نیست']];
+    }
 
     $owner = trim((string) ($in['owner'] ?? ''));
     if (!hv_owner_valid($owner)) {
@@ -289,8 +290,9 @@ function gws_ctl_save(
 
 /** POST api.php?op=github-warm-standby-trigger — request an immediate warm-standby sync run. */
 function gws_ctl_trigger(string $callerDevice): array {
-    $deny = anchor_require_primary($callerDevice);
-    if ($deny !== null) return [403, ['ok' => false, 'error' => $deny]];
+    if (trim($callerDevice) === '') {
+        return [401, ['ok' => false, 'error' => 'دستگاهِ احرازشده مشخص نیست']];
+    }
 
     $meta = ctl_json_read(GWS_CTL_META_FILE, []);
     if (!is_array($meta) || (empty($meta['configured']) && empty($meta['pending_save']))) {
