@@ -130,4 +130,12 @@ $rBadStep = aron_apply_step_files(
 );
 ok(empty($rBadStep['ok']) && $rBadStep['status'] === 'blocked_invalid_step', 'out-of-range step blocked');
 
+// 5. build_apk immediate receipt/queued status
+$rBuildAth = aron_build_apk_receipt(['job_id' => 'b-ath', 'job_type' => 'build_apk', 'variant' => 'athlete'], 'b-ath', '2026-12-25T20:00:00Z');
+ok(!empty($rBuildAth['ok']) && $rBuildAth['status'] === 'queued' && $rBuildAth['expected_package'] === 'com.lili.workoutplayer', 'build_apk athlete receipt queued');
+$rBuildCoach = aron_build_apk_receipt(['job_id' => 'b-coach', 'job_type' => 'build_apk', 'variant' => 'coach'], 'b-coach', '2026-12-25T20:00:00Z');
+ok(!empty($rBuildCoach['ok']) && $rBuildCoach['status'] === 'queued' && $rBuildCoach['expected_package'] === 'com.lili.aron.coach', 'build_apk coach receipt queued');
+$rBuildBad = aron_build_apk_receipt(['job_id' => 'b-bad', 'job_type' => 'build_apk', 'variant' => 'unknown'], 'b-bad', '2026-12-25T20:00:00Z');
+ok(empty($rBuildBad['ok']) && $rBuildBad['status'] === 'error', 'build_apk invalid variant rejected');
+
 echo "OK: aron_bridge_watch tests passed ({$pass} assertions)\n";

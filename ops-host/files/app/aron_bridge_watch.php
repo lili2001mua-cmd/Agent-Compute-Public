@@ -471,6 +471,50 @@ function aron_gh_get_raw(string $owner, string $repo, string $path, ?callable $g
     return $c === 200 && is_string($raw) ? $raw : null;
 }
 
+/** Build an immediate receipt/queued status object for build_apk jobs (visible to ChatGPT in ops-bridge/results/). */
+function aron_build_apk_receipt(array $job, string $jid, string $nowIso): array {
+    $variant = strtolower(trim((string) ($job['variant'] ?? 'athlete')));
+    if (!in_array($variant, ['athlete', 'coach'], true)) {
+        return [
+            'ok' => false,
+            'job_id' => $jid,
+            'job_type' => 'build_apk',
+            'status' => 'error',
+            'stage' => 'validation_failed',
+            'variant' => $variant,
+            'processed_utc' => $nowIso,
+            'via' => 'ops-host-aron-bridge',
+            'message' => "مقدار variant نامعتبر است ({$variant})؛ فقط athlete یا coach مجاز است.",
+            'timeline' => [
+                ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                ['stage' => 'error', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+            ],
+        ];
+    }
+    $expectedPkg = $variant === 'coach' ? 'com.lili.aron.coach' : 'com.lili.workoutplayer';
+    $expectedName = $variant === 'coach' ? 'آرون مربی' : 'آرون ورزشکار';
+    return [
+        'ok' => true,
+        'job_id' => $jid,
+        'job_type' => 'build_apk',
+        'status' => 'queued',
+        'stage' => 'received',
+        'variant' => $variant,
+        'expected_package' => $expectedPkg,
+        'expected_app_name' => $expectedName,
+        'git_ref' => (string) ($job['git_ref'] ?? 'main'),
+        'publish_iran_relay_24h' => (bool) ($job['publish_iran_relay_24h'] ?? false),
+        'archive_source_to_drive' => (bool) ($job['archive_source_to_drive'] ?? false),
+        'received_utc' => $nowIso,
+        'processed_utc' => $nowIso,
+        'via' => 'ops-host-aron-bridge',
+        'message' => 'درخواست ساخت APK روی دیده‌بان هاست آلمان دریافت و صف‌بندی شد؛ آمادهٔ اجرا توسط مجری بیلد (aron_glass_room_sync.py process-ops) با امضای گاوصندوق.',
+        'timeline' => [
+            ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+        ],
+    ];
+}
+
 /** Process one pending request file end-to-end via GitHub API. */
 function aron_process_one_request(string $owner, string $fileName, array $job, ?callable $ghFn = null): array {
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
@@ -502,6 +546,21 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
             $ghFn
         );
         return $res;
+    }
+
+    if ($jtype === 'build_apk') {
+        $receipt = aron_build_apk_receipt($job, $jid, $nowIso);
+        $statusLabel = $receipt['status'] === 'queued' ? 'ثبت رسید و صف‌بندی ساخت APK' : 'رد درخواست ساخت APK نامعتبر';
+        [$okCgpt, $cErr] = aron_gh_commit_files(
+            $owner, 'ChatGPT-Agent-Backup',
+            ["aron-workspace/ops-bridge/results/{$jid}.json" => json_encode($receipt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n"],
+            "ops-bridge: {$statusLabel} ({$jid})\n\nEmployee-Type: ops-host\nWriter: system-scaffolder · ci\nVia: api",
+            $ghFn
+        );
+        if (!$okCgpt) {
+            return $base + ['status' => 'transient_error', 'message' => "ثبت رسید build_apk ناموفق بود: {$cErr}"];
+        }
+        return $receipt;
     }
 
     if ($jtype !== 'sync_and_draft' && $jtype !== 'sync_and_approve') {
@@ -670,7 +729,7 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
         $rc1 = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
-        if ($rc1 === 304 && empty($prev['pending'])) {
+        if ($rc1 === 304) {
             $out = $prev;
             $out['checked_at'] = $now;
             $out['status'] = 'ok_304';
@@ -736,6 +795,9 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
                 if ($st === 'done' && !empty($r['step'])) {
                     $badge = ($r['step_status'] ?? '') === 'done' ? '🟢 سبز (done)' : '🟡 زرد (doing)';
                     @ops_telegram("✅ پلِ خودکارِ آرون: گامِ {$r['step']} در {$elapsed} ثانیه {$badge} شد.\nدرخواست: {$name}");
+                } elseif ($st === 'queued' && ($r['job_type'] ?? '') === 'build_apk') {
+                    $v = (string) ($r['variant'] ?? 'athlete');
+                    @ops_telegram("📦 درخواست ساخت APK ({$v}) دریافت و در results/{$name} صف‌بندی شد.\nاجرا: python3 Application-Backup/Sys.scripts/aron_glass_room_sync.py process-ops");
                 }
             }
         }
