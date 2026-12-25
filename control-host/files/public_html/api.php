@@ -260,6 +260,11 @@ if ($op === 'github-migrate-info' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     [$code, $res] = gh_migrate_info((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''));
     out($code, $res);
 }
+if ($op === 'github-warm-standby-status' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    require_once __DIR__ . '/../app/github_warm_standby_ctl.php';
+    [$code, $res] = gws_ctl_status((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''));
+    out($code, $res);
+}
 if ($op === 'ai-accounts-list' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     require_once __DIR__ . '/../app/ai-routing.php';
     $cat = ai_load_catalog();
@@ -534,6 +539,16 @@ if ($op === 'github-migrate-preview') {
 if ($op === 'github-migrate-execute') {
     require_once __DIR__ . '/../app/github_migrate.php';
     [$code, $res] = gh_migrate_execute((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''), $in);
+    out($code, $res);
+}
+if ($op === 'github-warm-standby-save') {
+    require_once __DIR__ . '/../app/github_warm_standby_ctl.php';
+    [$code, $res] = gws_ctl_save((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''), $in);
+    out($code, $res);
+}
+if ($op === 'github-warm-standby-trigger') {
+    require_once __DIR__ . '/../app/github_warm_standby_ctl.php';
+    [$code, $res] = gws_ctl_trigger((string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''));
     out($code, $res);
 }
 

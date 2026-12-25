@@ -87,4 +87,7 @@ require_once __DIR__ . '/github_backup.php';
 try { gh_backup_tick(); } catch (Throwable $e) { ctl_log('gh backup tick: ' . substr($e->getMessage(), 0, 200)); }   // پشتیبانِ یک‌کلیکیِ اکانتِ گیت‌هاب (R15/R16)
 require_once __DIR__ . '/github_migrate.php';
 try { gh_migrate_tick(); } catch (Throwable $e) { ctl_log('gh migrate tick: ' . substr($e->getMessage(), 0, 200)); }   // انتقالِ یک‌کلیکی به اکانتِ جدیدِ گیت‌هاب (R15/R16)
+require_once __DIR__ . '/github_warm_standby_ctl.php';
+try { gws_ctl_tick(); } catch (Throwable $e) { ctl_log('gws ctl tick: ' . substr($e->getMessage(), 0, 200)); }   // تنظیم و اجرای پشتیبانِ گرمِ گیت‌هاب در گاوصندوق (gh-standby.json)
+
 
