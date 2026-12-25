@@ -192,7 +192,12 @@ function hohe_backup_drive(string $siteRoot, bool $force = false): array {
     if (empty($r['access_token'])) throw new RuntimeException('google refused the BACKUP refresh');
     $exp = time() + (int) ($r['expires_in'] ?? 3000);
     $tmpCache = "$cache.tmp." . getmypid();
-    file_put_contents($tmpCache, json_encode(['tok' => $r['access_token'], 'exp' => $exp])); @chmod($tmpCache, 0600); rename($tmpCache, $cache);
+    if (@file_put_contents($tmpCache, json_encode(['tok' => $r['access_token'], 'exp' => $exp])) !== false) {
+        @chmod($tmpCache, 0600);
+        if (!@rename($tmpCache, $cache)) @unlink($tmpCache);
+    } else {
+        @unlink($tmpCache);
+    }
     apps_write_drive_mirror((string) $r['access_token'], $exp, (string) $d['root']);
     return [$r['access_token'], $exp, $d['root']];
 }

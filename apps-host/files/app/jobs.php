@@ -338,8 +338,14 @@ function outbox_list(): array { return json_decode((string) @file_get_contents(o
 function outbox_save(array $l): void {
     $p = outbox_dir() . '/list.json';
     $tmp = "$p.tmp." . getmypid();
-    file_put_contents($tmp, json_encode(array_values($l), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-    rename($tmp, $p);
+    if (file_put_contents($tmp, json_encode(array_values($l), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) === false) {
+        @unlink($tmp);
+        throw new RuntimeException('outbox list write failed');
+    }
+    if (!@rename($tmp, $p)) {
+        @unlink($tmp);
+        throw new RuntimeException('outbox list rename failed');
+    }
 }
 function outbox_update(callable $fn): void {
     $lk = fopen(apps_var('outbox.lock'), 'c');
