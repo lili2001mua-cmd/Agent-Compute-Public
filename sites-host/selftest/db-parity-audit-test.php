@@ -15,6 +15,8 @@ $sqlF = db_parity_table_hash_sql('factor', 'id', ['id', 'company_id', 'status'])
 ok(str_contains($sqlF, 'BIT_XOR(CRC32(CONCAT_WS') && str_contains($sqlF, 'SUM(CRC32(CONCAT_WS') && !str_contains($sqlF, 'WHERE'), 'factor hash SQL includes both BIT_XOR and SUM CRC32');
 $sqlCl = db_parity_table_hash_sql('change_log', 'seq', ['seq', 'op'], 34500);
 ok(str_contains($sqlCl, 'WHERE `seq` <= 34500'), 'change_log hash SQL caps at commonSeq');
+$sqlClWin = db_parity_table_hash_sql('change_log', 'seq', ['seq', 'op'], 178960, 15841);
+ok(str_contains($sqlClWin, 'WHERE `seq` >= 15841 AND `seq` <= 178960'), 'change_log hash SQL bounds both floor and cap for cold-archive immunity');
 
 // 2. Compare: exact count + content hash match across all tables
 $tbls = ['factor', 'user', 'change_log'];

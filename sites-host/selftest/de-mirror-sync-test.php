@@ -99,6 +99,12 @@ ok($c1['all_match'] === true && count($c1['tables']) === 8, 'parity all_match=tr
 $deRows[0]['cnt'] = 99;
 $c2 = de_mirror_compare_parity($irRows, $deRows);
 ok($c2['all_match'] === false && $c2['tables']['factor']['cnt_diff'] === 1, 'parity detects 1-row drift');
+$pSqlWin = de_mirror_parity_sql(15841, 178960);
+ok(
+    str_contains($pSqlWin, "FROM `change_log` WHERE `seq` >= 15841 AND `seq` <= 178960")
+        && !str_contains($pSqlWin, "FROM `factor` WHERE"),
+    'de_mirror_parity_sql bounds change_log to common active window only'
+);
 
 // 10. STY-05 Step 121: 24h SLA rolling window & lag breach/recovery alert state machine
 $t0 = 1795620000;

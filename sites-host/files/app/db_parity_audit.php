@@ -69,12 +69,22 @@ function db_parity_status_snapshot(): array {
 }
 
 /** Build safe read-only SELECT query for COUNT(*), MAX(pk), and order-independent BIT_XOR+SUM CRC32 hash (immune to GF(2) even-row cancellation). */
-function db_parity_table_hash_sql(string $table, string $pk, array $cols, ?int $maxSeqCap = null): string {
+function db_parity_table_hash_sql(string $table, string $pk, array $cols, ?int $maxSeqCap = null, ?int $minSeqFloor = null): string {
     $exprs = array_map(fn($c) => "COALESCE(`$c`, '')", $cols);
     $concat = "CONCAT_WS('|', " . implode(', ', $exprs) . ")";
-    $where = ($table === 'change_log' && $maxSeqCap !== null && $maxSeqCap > 0)
-        ? (" WHERE `seq` <= " . (int) $maxSeqCap)
-        : '';
+    $where = '';
+    if ($table === 'change_log') {
+        $conds = [];
+        if ($minSeqFloor !== null && $minSeqFloor > 0) {
+            $conds[] = '`seq` >= ' . (int) $minSeqFloor;
+        }
+        if ($maxSeqCap !== null && $maxSeqCap > 0) {
+            $conds[] = '`seq` <= ' . (int) $maxSeqCap;
+        }
+        if ($conds) {
+            $where = ' WHERE ' . implode(' AND ', $conds);
+        }
+    }
     return "SELECT COUNT(*) AS cnt, COALESCE(MAX(`$pk`), 0) AS max_pk, "
          . "CONCAT(COALESCE(BIT_XOR(CRC32($concat)), 0), ':', COALESCE(SUM(CRC32($concat)), 0)) AS content_hash FROM `$table`$where";
 }
@@ -350,10 +360,15 @@ function db_parity_audit_run(bool $force = true): array {
     $primaryTables = array_map(fn($r) => (string) $r['TABLE_NAME'], $pTblRows);
     $standbyTables = array_map(fn($r) => (string) $r['TABLE_NAME'], $sTblRows);
 
-    // Determine common change_log seq cap so change_log hash comparison is deterministic
-    $pClMax = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log", $host1Url)[0]['m'] ?? 0);
-    $sClMax = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log", $host2Url)[0]['m'] ?? 0);
+    // Determine common change_log seq window [floor, cap] so both in-flight writes and nightly 30-day cold-archive rotation are deterministic
+    $pClBounds = de_mirror_iran_query($site, "SELECT COALESCE(MIN(seq), 0) AS lo, COALESCE(MAX(seq), 0) AS hi FROM change_log", $host1Url)[0] ?? ['lo' => 0, 'hi' => 0];
+    $sClBounds = de_mirror_iran_query($site, "SELECT COALESCE(MIN(seq), 0) AS lo, COALESCE(MAX(seq), 0) AS hi FROM change_log", $host2Url)[0] ?? ['lo' => 0, 'hi' => 0];
+    $pClMin = (int) ($pClBounds['lo'] ?? 0);
+    $sClMin = (int) ($sClBounds['lo'] ?? 0);
+    $pClMax = (int) ($pClBounds['hi'] ?? 0);
+    $sClMax = (int) ($sClBounds['hi'] ?? 0);
     $commonSeq = min($pClMax, $sClMax);
+    $commonMinSeq = ($pClMin > 0 && $sClMin > 0 && max($pClMin, $sClMin) <= $commonSeq) ? max($pClMin, $sClMin) : null;
 
     // Introspect columns present on Host 2 remotely (read-only)
     $colRows = de_mirror_iran_query(
@@ -372,7 +387,7 @@ function db_parity_audit_run(bool $force = true): array {
         if (!isset($localCols[$tbl])) continue;
         $validCols = array_values(array_filter($cols, fn($c) => isset($localCols[$tbl][$c])));
         if (!$validCols || !isset($localCols[$tbl][$pk])) continue;
-        $sql = db_parity_table_hash_sql($tbl, $pk, $validCols, $tbl === 'change_log' ? $commonSeq : null);
+        $sql = db_parity_table_hash_sql($tbl, $pk, $validCols, $tbl === 'change_log' ? $commonSeq : null, $tbl === 'change_log' ? $commonMinSeq : null);
         $pr = de_mirror_iran_query($site, $sql, $host1Url)[0] ?? null;
         $sr = de_mirror_iran_query($site, $sql, $host2Url)[0] ?? null;
         if (is_array($pr)) $primaryHashes[$tbl] = $pr;
@@ -391,16 +406,19 @@ function db_parity_audit_run(bool $force = true): array {
     ) {
         try {
             de_mirror_sync_tick();
-            $pClMax2 = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log", $host1Url)[0]['m'] ?? 0);
-            $sClMax2 = (int) (de_mirror_iran_query($site, "SELECT COALESCE(MAX(seq), 0) AS m FROM change_log", $host2Url)[0]['m'] ?? 0);
-            $commonSeq = min($pClMax2, $sClMax2);
+            $pClB2 = de_mirror_iran_query($site, "SELECT COALESCE(MIN(seq), 0) AS lo, COALESCE(MAX(seq), 0) AS hi FROM change_log", $host1Url)[0] ?? ['lo' => 0, 'hi' => 0];
+            $sClB2 = de_mirror_iran_query($site, "SELECT COALESCE(MIN(seq), 0) AS lo, COALESCE(MAX(seq), 0) AS hi FROM change_log", $host2Url)[0] ?? ['lo' => 0, 'hi' => 0];
+            $pClMin2 = (int) ($pClB2['lo'] ?? 0);
+            $sClMin2 = (int) ($sClB2['lo'] ?? 0);
+            $commonSeq = min((int) ($pClB2['hi'] ?? 0), (int) ($sClB2['hi'] ?? 0));
+            $commonMinSeq = ($pClMin2 > 0 && $sClMin2 > 0 && max($pClMin2, $sClMin2) <= $commonSeq) ? max($pClMin2, $sClMin2) : null;
             foreach ($cmp['mismatches'] as $m) {
                 $tbl = (string) ($m['table'] ?? '');
                 if ($tbl === '' || !isset(DB_PARITY_HASH_SPECS[$tbl]) || !isset($localCols[$tbl])) continue;
                 [$pk, $cols] = DB_PARITY_HASH_SPECS[$tbl];
                 $validCols = array_values(array_filter($cols, fn($c) => isset($localCols[$tbl][$c])));
                 if (!$validCols || !isset($localCols[$tbl][$pk])) continue;
-                $sql = db_parity_table_hash_sql($tbl, $pk, $validCols, $tbl === 'change_log' ? $commonSeq : null);
+                $sql = db_parity_table_hash_sql($tbl, $pk, $validCols, $tbl === 'change_log' ? $commonSeq : null, $tbl === 'change_log' ? $commonMinSeq : null);
                 $pr = de_mirror_iran_query($site, $sql, $host1Url)[0] ?? null;
                 $sr = de_mirror_iran_query($site, $sql, $host2Url)[0] ?? null;
                 if (is_array($pr)) $primaryHashes[$tbl] = $pr;
@@ -440,6 +458,7 @@ function db_parity_audit_run(bool $force = true): array {
         'at'                 => $utcNow,
         'at_tehran'          => $tehStr,
         'duration_ms'        => (int) round((microtime(true) - $t0) * 1000),
+        'common_seq_floor'   => $commonMinSeq,
         'common_seq_cap'     => $commonSeq,
         'all_match'          => $cmp['all_match'],
         'tables_primary'     => $cmp['tables_primary'],

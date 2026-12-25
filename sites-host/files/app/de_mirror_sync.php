@@ -200,10 +200,23 @@ function de_mirror_compute_lag(int $iranMaxSeq, int $deMaxSeq, ?string $iranDbNo
 }
 
 /** Build UNION ALL SQL for core-table parity audit (COUNT(*) and MAX(pk)). */
-function de_mirror_parity_sql(): string {
+function de_mirror_parity_sql(?int $clMinSeq = null, ?int $clMaxSeq = null): string {
     $parts = [];
     foreach (DE_MIRROR_PARITY_TABLES as $tbl => $pk) {
-        $parts[] = "SELECT '$tbl' AS tbl, COUNT(*) AS cnt, COALESCE(MAX(`$pk`), 0) AS max_pk FROM `$tbl`";
+        $where = '';
+        if ($tbl === 'change_log') {
+            $conds = [];
+            if ($clMinSeq !== null && $clMinSeq > 0) {
+                $conds[] = '`seq` >= ' . (int) $clMinSeq;
+            }
+            if ($clMaxSeq !== null && $clMaxSeq > 0) {
+                $conds[] = '`seq` <= ' . (int) $clMaxSeq;
+            }
+            if ($conds) {
+                $where = ' WHERE ' . implode(' AND ', $conds);
+            }
+        }
+        $parts[] = "SELECT '$tbl' AS tbl, COUNT(*) AS cnt, COALESCE(MAX(`$pk`), 0) AS max_pk FROM `$tbl`$where";
     }
     return implode(' UNION ALL ', $parts);
 }
@@ -475,17 +488,21 @@ function de_mirror_sync_tick(): void {
     // 2. Read live head metadata from BOTH Host 1 (NetAfraz) and Host 2 (ArvanCloud Iran)
     $h1Head = de_mirror_iran_query(
         $site,
-        "SELECT COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at, NOW() AS db_now FROM change_log",
+        "SELECT COALESCE(MIN(seq), 0) AS min_seq, COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at, NOW() AS db_now FROM change_log",
         $host1Url
-    )[0] ?? ['max_seq' => 0, 'max_at' => null, 'db_now' => null];
+    )[0] ?? ['min_seq' => 0, 'max_seq' => 0, 'max_at' => null, 'db_now' => null];
     $h2Head = de_mirror_iran_query(
         $site,
-        "SELECT COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at, NOW() AS db_now FROM change_log",
+        "SELECT COALESCE(MIN(seq), 0) AS min_seq, COALESCE(MAX(seq), 0) AS max_seq, MAX(created_at) AS max_at, NOW() AS db_now FROM change_log",
         $host2Url
-    )[0] ?? ['max_seq' => 0, 'max_at' => null, 'db_now' => null];
+    )[0] ?? ['min_seq' => 0, 'max_seq' => 0, 'max_at' => null, 'db_now' => null];
 
+    $iranMinSeq = (int) ($h1Head['min_seq'] ?? 0);
+    $deMinSeq   = (int) ($h2Head['min_seq'] ?? 0);
     $iranMaxSeq = (int) ($h1Head['max_seq'] ?? 0);
     $deMaxSeq   = (int) ($h2Head['max_seq'] ?? 0);
+    $srcMinSeq  = ($dir['active_primary'] === 'standby') ? $deMinSeq : $iranMinSeq;
+    $repMinSeq  = ($dir['active_primary'] === 'standby') ? $iranMinSeq : $deMinSeq;
     $srcMaxSeq  = ($dir['active_primary'] === 'standby') ? $deMaxSeq : $iranMaxSeq;
     $repMaxSeq  = ($dir['active_primary'] === 'standby') ? $iranMaxSeq : $deMaxSeq;
     $srcDbNow   = ($dir['active_primary'] === 'standby') ? ($h2Head['db_now'] ?? null) : ($h1Head['db_now'] ?? null);
@@ -507,6 +524,26 @@ function de_mirror_sync_tick(): void {
     }
     $lagInfo = de_mirror_compute_lag($srcMaxSeq, $repMaxSeq, $srcDbNow, $repMaxAt, $oldestUnappliedAt);
 
+    // 2b. Mirror primary's 30-day cold-archive retention on standby (bounded 5,000-row trim when caught up)
+    if ($lagInfo['seq_gap'] === 0 && $srcMinSeq > 1 && $repMinSeq > 0 && $srcMinSeq > $repMinSeq && $srcMinSeq < $repMaxSeq) {
+        try {
+            [$tCode, $tJson, $tErr] = de_mirror_post_url($site, $targetUrl, [
+                'action'     => 'migrate',
+                'ref'        => 'main',
+                'file'       => 'migrations/cluster_ops_14050912.php',
+                'cluster_op' => 'trim_changelog_before',
+                'before_seq' => $srcMinSeq,
+                'limit'      => 5000,
+                'files'      => [],
+            ]);
+            if ($tCode === 200 && !empty($tJson['ok']) && (int) ($tJson['deleted'] ?? 0) > 0) {
+                dh_log("de_mirror standby_trim dir={$dir['direction']} before_seq=$srcMinSeq deleted=" . (int) $tJson['deleted']);
+            }
+        } catch (Throwable $e) {
+            // non-fatal; parity check still uses common active window
+        }
+    }
+
     // 3. Periodic core-table parity audit (every 5 minutes or first run) between Host 1 and Host 2
     $prevParity = @json_decode((string) @file_get_contents(de_mirror_parity_path()), true);
     $lastParityTs = is_array($prevParity) ? (strtotime((string) ($prevParity['at'] ?? '')) ?: 0) : 0;
@@ -514,7 +551,11 @@ function de_mirror_sync_tick(): void {
     $paritySummary = is_array($prevParity) ? ['at' => $prevParity['at'] ?? null, 'all_match' => (bool) ($prevParity['all_match'] ?? false)] : null;
 
     if ($parityDue) {
-        $pSql = de_mirror_parity_sql();
+        $commonClMax = min($iranMaxSeq, $deMaxSeq);
+        $commonClMin = ($iranMinSeq > 0 && $deMinSeq > 0 && max($iranMinSeq, $deMinSeq) <= $commonClMax)
+            ? max($iranMinSeq, $deMinSeq)
+            : null;
+        $pSql = de_mirror_parity_sql($commonClMin, $commonClMax > 0 ? $commonClMax : null);
         $iranParityRows = de_mirror_iran_query($site, $pSql, $host1Url);
         $deParityRows   = de_mirror_iran_query($site, $pSql, $host2Url);
         $cmp = de_mirror_compare_parity($iranParityRows, $deParityRows);
