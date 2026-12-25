@@ -1,12 +1,12 @@
 {
   "version": "20261225154714",
   "files": {
-    "app/drive_accounts.php": "67c40874a37a5709b14fd379d0f93b789e8e1075c7af8f8d78c5efcd76992031",
+    "app/drive_accounts.php": "8259cddddfeba5ca782261f93311d549bf6e5a579940471d6bc40deb919c91d2",
     "app/drive_migrate.php": "b4193e4a09bfd217ef47f4a53d1f1b564b517db5294a266c527e7dd5d957706f",
     "app/drive_sorkh_mirror.php": "4abd36357a64da136faef7c7e0ee1c467600d91ca5ee12bf2f10af9b0dc2b553",
     "app/hfmcp.php": "7c233b95cc1ea33354f6ddd0e4696114f5558ca99b68b7353bdc242f2b1b164c",
     "app/jobs.php": "6a734416e954c68c59e8529af97a261f6071e618cac24c0acc1b3b12ab8a598f",
-    "app/lib.php": "f9d6cba9669c389985cd64c5242e18221f82b048f9d9fcadcfbdb301449d372a",
+    "app/lib.php": "a88da5a8ee832a9a720cf44186014edfb034431df34ef89d17565eafcefb83d7",
     "app/link_sweep.php": "7937f495ac92e4379285bcbf2199dbb87781b9932096740897af7c8b9dfdacc0",
     "app/my_sites.php": "25e9f00c73037a1ff4deb29a616953a620c3aaf005716c6bd5f0c5f39d07b026",
     "app/tick.php": "e5afe47eef581b04c5d1523b8f17c5a0c4969861233c8114113c5e6a40b483c4",
@@ -21,5 +21,6 @@
     "public_html/oauth/drive-callback.php": "735633302e6b60bbcba096d3d144ae755477526270ca5c7d2d87419ae78c80ee",
     "public_html/run.php": "82fc518ad213be430e778b53cc9ca454f9f418b105e3d8580864d06dd9ac6cab",
     "public_html/status.php": "acbc0efb7245b3cdaaf29b30ab54ddd39c5d13caa17d88f0818ed4191148fbfc"
-  }
+  },
+  "release": "20261225185104"
 }

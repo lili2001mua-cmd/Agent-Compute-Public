@@ -235,8 +235,21 @@ function drive_list(string $q, string $fields, int $limit = 1000, string $orderB
 }
 
 function drive_ensure_folder(string $name, string $parent): string {
-    $lk = fopen(studio_var('drive-folder.lock'), 'c'); flock($lk, LOCK_EX);   // Drive accepts duplicate names
-    try { return drive_ensure_folder_locked($name, $parent); } finally { flock($lk, LOCK_UN); }
+    $lk = fopen(studio_var('drive-folder.lock'), 'c');
+    if (!$lk) throw new RuntimeException('cannot open drive-folder.lock');
+    try {
+        if (studio_is_inline_upload()) {
+            while (!flock($lk, LOCK_EX | LOCK_NB)) {
+                studio_inline_budget_left(5);
+                usleep(200000);
+            }
+        } else {
+            flock($lk, LOCK_EX);   // Drive accepts duplicate names
+        }
+        try { return drive_ensure_folder_locked($name, $parent); } finally { flock($lk, LOCK_UN); }
+    } finally {
+        fclose($lk);
+    }
 }
 
 function drive_ensure_folder_locked(string $name, string $parent): string {

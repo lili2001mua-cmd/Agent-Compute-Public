@@ -92,7 +92,8 @@ function da_token(string $acc): string {
     if (!is_array($a) || empty($a['refresh_token']) || !$c) throw new RuntimeException("account $acc is not connected");
     [$st, $r] = studio_http('POST', 'https://oauth2.googleapis.com/token', ['Content-Type: application/x-www-form-urlencoded'],
         http_build_query(['client_id' => $c['id'], 'client_secret' => $c['secret'],
-            'refresh_token' => $a['refresh_token'], 'grant_type' => 'refresh_token']));
+            'refresh_token' => $a['refresh_token'], 'grant_type' => 'refresh_token']),
+        studio_inline_budget_left(60));
     if ($st !== 200 || empty($r['access_token'])) throw new RuntimeException("token refresh failed for $acc ($st)");
     return $r['access_token'];
 }

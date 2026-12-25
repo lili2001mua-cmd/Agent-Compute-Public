@@ -136,7 +136,9 @@ function apps_write_drive_mirror(string $tok, int $exp, string $root): void {
     $tmp = "$mirror.tmp." . getmypid();
     if (@file_put_contents($tmp, json_encode(['tok' => $tok, 'exp' => $exp, 'root' => $root])) !== false) {
         @chmod($tmp, 0600);
-        @rename($tmp, $mirror);
+        if (!@rename($tmp, $mirror)) @unlink($tmp);
+    } else {
+        @unlink($tmp);
     }
 }
 
@@ -246,8 +248,21 @@ function drive_list(string $q, string $fields, int $limit = 1000, string $orderB
 }
 
 function drive_ensure_folder(string $name, string $parent): string {
-    $lk = fopen(apps_var('drive-folder.lock'), 'c'); flock($lk, LOCK_EX);   // Drive accepts duplicate names
-    try { return drive_ensure_folder_locked($name, $parent); } finally { flock($lk, LOCK_UN); }
+    $lk = fopen(apps_var('drive-folder.lock'), 'c');
+    if (!$lk) throw new RuntimeException('cannot open drive-folder.lock');
+    try {
+        if (apps_is_inline_upload()) {
+            while (!flock($lk, LOCK_EX | LOCK_NB)) {
+                apps_inline_budget_left(5);
+                usleep(200000);
+            }
+        } else {
+            flock($lk, LOCK_EX);   // Drive accepts duplicate names
+        }
+        try { return drive_ensure_folder_locked($name, $parent); } finally { flock($lk, LOCK_UN); }
+    } finally {
+        fclose($lk);
+    }
 }
 
 function drive_ensure_folder_locked(string $name, string $parent): string {
