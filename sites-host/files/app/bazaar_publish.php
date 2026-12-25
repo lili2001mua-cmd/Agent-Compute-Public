@@ -6,11 +6,12 @@
 
 const BAZAAR_API_BASE_DEFAULT = 'https://api.pishkhan.cafebazaar.ir/v1';
 const BAZAAR_ALLOWED_DL_HOSTS = [
-    'apps.hohe1.ir'    => 1,
-    'apps.hohedoc.ir'  => 1,
-    'pwa.redlilium.ir' => 1,
-    'pwa-de.hohedoc.ir'=> 1,
-    'stylistcrm.ir'    => 1,
+    'apps.hohe1.ir'         => 1,
+    'apps.hohedoc.ir'       => 1,
+    'relay.liliumesorkh.ir' => 1,
+    'pwa.redlilium.ir'      => 1,
+    'pwa-de.hohedoc.ir'     => 1,
+    'stylistcrm.ir'         => 1,
 ];
 
 /** Locate and read holding-vault/cafebazaar-pishkhan.secret without ever leaking its value. */
