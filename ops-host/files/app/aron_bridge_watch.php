@@ -722,6 +722,11 @@ function aron_check_stalled_results(string $owner, array $resultNames, int $nowT
         $active[] = ['job_id' => $jid, 'job_type' => $jtype, 'status' => $st, 'age_s' => $age, 'retry_count' => $retries];
 
         if ($age >= ARON_BRIDGE_STALL_FAIL_S || ($age >= ARON_BRIDGE_STALL_RETRY_S && $retries >= ARON_BRIDGE_MAX_RETRIES)) {
+            $freshRaw = aron_gh_get_raw($owner, 'ChatGPT-Agent-Backup', "aron-workspace/ops-bridge/results/{$name}", $ghFn);
+            $fresh = $freshRaw !== null ? json_decode($freshRaw, true) : null;
+            if (is_array($fresh) && in_array((string) ($fresh['status'] ?? ''), ['done', 'failed', 'unsupported_operation'], true)) {
+                continue;
+            }
             $nowIso = gmdate('Y-m-d\TH:i:s\Z', $nowTs);
             $tl = is_array($res['timeline'] ?? null) ? $res['timeline'] : [];
             $tl[] = ['stage' => 'failed', 'ts' => $nowIso, 'by' => 'ops-host-stall-monitor', 'reason' => 'stalled_timeout'];
@@ -754,10 +759,19 @@ function aron_check_stalled_results(string $owner, array $resultNames, int $nowT
                     continue;
                 }
             }
+            $freshRaw = aron_gh_get_raw($owner, 'ChatGPT-Agent-Backup', "aron-workspace/ops-bridge/results/{$name}", $ghFn);
+            $fresh = $freshRaw !== null ? json_decode($freshRaw, true) : null;
+            if (is_array($fresh) && in_array((string) ($fresh['status'] ?? ''), ['done', 'failed', 'unsupported_operation'], true)) {
+                continue;
+            }
             $nowIso = gmdate('Y-m-d\TH:i:s\Z', $nowTs);
             $newRetries = $retries + 1;
             if (isset(ARON_BRIDGE_WORKFLOW_MAP[$jtype])) {
-                $dRes = aron_dispatch_github_workflow($owner, 'ChatGPT-Agent-Backup', ARON_BRIDGE_WORKFLOW_MAP[$jtype], ['job_id' => $jid], $ghFn);
+                $inputs = ['job_id' => $jid];
+                if ($jtype === 'android_device_test') {
+                    $inputs['api_level'] = (string) ($res['api_level'] ?? '35');
+                }
+                $dRes = aron_dispatch_github_workflow($owner, 'ChatGPT-Agent-Backup', ARON_BRIDGE_WORKFLOW_MAP[$jtype], $inputs, $ghFn);
                 $triggered = !empty($dRes['ok']);
             } else {
                 $triggered = aron_enqueue_build_trigger($jid, (string) ($res['variant'] ?? $jtype), $baseRoot);
@@ -885,7 +899,11 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
             return $base + ['status' => 'transient_error', 'message' => "ثبت رسید {$jtype} ناموفق بود: {$cErr}"];
         }
         if (($receipt['status'] ?? '') === 'queued' && $workflow !== null) {
-            $dRes = aron_dispatch_github_workflow($owner, 'ChatGPT-Agent-Backup', $workflow, ['job_id' => $jid], $ghFn);
+            $dInputs = ['job_id' => $jid];
+            if ($jtype === 'android_device_test') {
+                $dInputs['api_level'] = (string) ($job['api_level'] ?? '35');
+            }
+            $dRes = aron_dispatch_github_workflow($owner, 'ChatGPT-Agent-Backup', $workflow, $dInputs, $ghFn);
             $receipt['auto_dispatch_queued'] = !empty($dRes['ok']);
             $receipt['workflow_dispatch'] = $dRes;
             if (empty($dRes['ok'])) {
