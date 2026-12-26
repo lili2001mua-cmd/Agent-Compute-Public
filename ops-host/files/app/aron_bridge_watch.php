@@ -31,7 +31,16 @@ const ARON_BRIDGE_MAX_LINES = 8;
 const ARON_BRIDGE_EMPTY_MARKER = '_هنوز گزارشی برای این گام ثبت نشده است._';
 const ARON_BRIDGE_EMPLOYEES = ['claude', 'gemini', 'codex', 'grok', 'chatgpt', 'cursor'];
 const ARON_BRIDGE_APPROVAL_JOBS = ['bazaar_publish', 'avatar_render', 'sync_and_approve'];
+const ARON_BRIDGE_RUNNER_JOBS = ['build_apk', 'drive_ops', 'iran_fetch', 'web_preview'];
+const ARON_BRIDGE_SUPPORTED_JOBS = [
+    'sync_and_draft', 'sync_and_approve', 'build_apk', 'drive_ops',
+    'iran_fetch', 'web_preview', 'bazaar_status', 'bazaar_publish', 'avatar_render',
+];
 const ARON_BRIDGE_POLL_MIN_S = 10;
+const ARON_BRIDGE_STALL_CHECK_S = 300;   // every 5 min check queued/building jobs
+const ARON_BRIDGE_STALL_RETRY_S = 1500;  // 25 min -> controlled retry + alert
+const ARON_BRIDGE_STALL_FAIL_S = 3600;   // 60 min -> mark failed (stalled_timeout) + alert
+const ARON_BRIDGE_MAX_RETRIES = 2;
 const ARON_BRIDGE_BOOKISH = [
     'قرار بود بررسی شود',
     'قرار بود ساخته شود',
@@ -498,7 +507,7 @@ function aron_build_apk_receipt(array $job, string $jid, string $nowIso): array 
         'job_id' => $jid,
         'job_type' => 'build_apk',
         'status' => 'queued',
-        'stage' => 'received',
+        'stage' => 'queued',
         'variant' => $variant,
         'expected_package' => $expectedPkg,
         'expected_app_name' => $expectedName,
@@ -506,11 +515,72 @@ function aron_build_apk_receipt(array $job, string $jid, string $nowIso): array 
         'publish_iran_relay_24h' => (bool) ($job['publish_iran_relay_24h'] ?? false),
         'archive_source_to_drive' => (bool) ($job['archive_source_to_drive'] ?? false),
         'received_utc' => $nowIso,
+        'last_activity_utc' => $nowIso,
         'processed_utc' => $nowIso,
+        'retry_count' => 0,
         'via' => 'ops-host-aron-bridge',
         'message' => 'درخواست ساخت APK روی دیده‌بان هاست آلمان دریافت و صف‌بندی شد؛ آمادهٔ اجرا توسط مجری بیلد (aron_glass_room_sync.py process-ops) با امضای گاوصندوق.',
         'timeline' => [
             ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+            ['stage' => 'queued', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+        ],
+    ];
+}
+
+/** Build an immediate receipt/queued status object for runner-backed jobs (drive_ops, iran_fetch, web_preview). */
+function aron_runner_job_receipt(array $job, string $jid, string $jtype, string $nowIso): array {
+    $base = [
+        'job_id' => $jid,
+        'job_type' => $jtype,
+        'received_utc' => $nowIso,
+        'last_activity_utc' => $nowIso,
+        'processed_utc' => $nowIso,
+        'retry_count' => 0,
+        'via' => 'ops-host-aron-bridge',
+    ];
+    if ($jtype === 'drive_ops') {
+        $action = strtolower(trim((string) ($job['action'] ?? $job['op'] ?? '')));
+        $allowedActions = ['ls', 'meta', 'list', 'publish_iran_relay_24h'];
+        if (!in_array($action, $allowedActions, true)) {
+            return $base + [
+                'ok' => false,
+                'status' => 'unsupported_operation',
+                'stage' => 'failed',
+                'action' => $action,
+                'error_reason' => "عملیات drive_ops «{$action}» پشتیبانی نمی‌شود (عملیات‌های مجاز: " . implode(', ', $allowedActions) . ').',
+                'timeline' => [
+                    ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                    ['stage' => 'failed', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                ],
+            ];
+        }
+        if ($action === 'publish_iran_relay_24h') {
+            $quote = trim((string) ($job['approval_quote'] ?? ''));
+            if (($job['owner_approved'] ?? false) !== true || mb_strlen($quote) < 3) {
+                return $base + [
+                    'ok' => false,
+                    'status' => 'awaiting_owner_approval',
+                    'stage' => 'failed',
+                    'action' => $action,
+                    'error_reason' => 'ایجاد لینک موقت ۲۴ساعته از بایگانی درایو نیازمند تأیید صریح مالک (owner_approved: true + approval_quote) است.',
+                    'timeline' => [
+                        ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                        ['stage' => 'failed', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                    ],
+                ];
+            }
+        }
+        $base['action'] = $action;
+        if (!empty($job['path'])) $base['path'] = (string) $job['path'];
+    }
+    return $base + [
+        'ok' => true,
+        'status' => 'queued',
+        'stage' => 'queued',
+        'message' => "درخواست {$jtype} روی دیده‌بان هاست آلمان دریافت و برای اجرای خودکار صف‌بندی شد.",
+        'timeline' => [
+            ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+            ['stage' => 'queued', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
         ],
     ];
 }
@@ -529,16 +599,81 @@ function aron_enqueue_build_trigger(string $jid, string $variant, ?string $baseR
     return @file_put_contents($file, $payload, LOCK_EX) !== false;
 }
 
+/** Detect stalled queued/building/uploading jobs, perform bounded retry, or mark failed with explicit error_reason. */
+function aron_check_stalled_results(string $owner, array $resultNames, int $nowTs, ?callable $ghFn = null, ?string $baseRoot = null): array {
+    $active = [];
+    $actions = [];
+    foreach ($resultNames as $name) {
+        if (!str_ends_with($name, '.json') || str_starts_with($name, 'blocked-')) continue;
+        $raw = aron_gh_get_raw($owner, 'ChatGPT-Agent-Backup', "aron-workspace/ops-bridge/results/{$name}", $ghFn);
+        if ($raw === null) continue;
+        $res = json_decode($raw, true);
+        if (!is_array($res)) continue;
+        $st = (string) ($res['status'] ?? '');
+        if (!in_array($st, ['queued', 'building', 'uploading', 'ready_for_build_runner'], true)) continue;
+
+        $lastStr = (string) ($res['last_activity_utc'] ?? $res['processed_utc'] ?? $res['received_utc'] ?? '');
+        $lastTs = $lastStr !== '' ? (int) strtotime($lastStr) : 0;
+        $age = $lastTs > 0 ? max(0, $nowTs - $lastTs) : 0;
+        $retries = (int) ($res['retry_count'] ?? 0);
+        $jid = (string) ($res['job_id'] ?? pathinfo($name, PATHINFO_FILENAME));
+        $jtype = (string) ($res['job_type'] ?? 'build_apk');
+        $active[] = ['job_id' => $jid, 'job_type' => $jtype, 'status' => $st, 'age_s' => $age, 'retry_count' => $retries];
+
+        if ($age >= ARON_BRIDGE_STALL_FAIL_S || ($age >= ARON_BRIDGE_STALL_RETRY_S && $retries >= ARON_BRIDGE_MAX_RETRIES)) {
+            $nowIso = gmdate('Y-m-d\TH:i:s\Z', $nowTs);
+            $tl = is_array($res['timeline'] ?? null) ? $res['timeline'] : [];
+            $tl[] = ['stage' => 'failed', 'ts' => $nowIso, 'by' => 'ops-host-stall-monitor', 'reason' => 'stalled_timeout'];
+            $res['status'] = 'failed';
+            $res['stage'] = 'stalled_timeout';
+            $res['finished_utc'] = $nowIso;
+            $res['last_activity_utc'] = $nowIso;
+            $res['processed_utc'] = $nowIso;
+            $res['error_reason'] = "درخواست پس از {$age} ثانیه (و {$retries} تلاش مجدد) بدون پیشرفت متوقف ماند؛ نیاز به بررسی محیط رانر یا دیسپچر.";
+            $res['timeline'] = $tl;
+            aron_gh_commit_files(
+                $owner, 'ChatGPT-Agent-Backup',
+                ["aron-workspace/ops-bridge/results/{$name}" => json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n"],
+                "ops-bridge: ثبت توقف غیرعادی صف و بستن با وضعیت failed ({$jid})\n\nEmployee-Type: ops-host\nWriter: system-scaffolder · ci\nVia: api",
+                $ghFn
+            );
+            @ops_telegram("🚨 توقفِ صفِ پلِ آرون: درخواست {$jid} ({$jtype}) بیش از " . round($age / 60) . " دقیقه بی‌حرکت ماند و به وضعیت failed (stalled_timeout) منتقل شد.");
+            $actions[] = ['job_id' => $jid, 'action' => 'marked_failed', 'age_s' => $age];
+        } elseif ($age >= ARON_BRIDGE_STALL_RETRY_S && $retries < ARON_BRIDGE_MAX_RETRIES) {
+            $nowIso = gmdate('Y-m-d\TH:i:s\Z', $nowTs);
+            $newRetries = $retries + 1;
+            $triggered = aron_enqueue_build_trigger($jid, (string) ($res['variant'] ?? $jtype), $baseRoot);
+            $tl = is_array($res['timeline'] ?? null) ? $res['timeline'] : [];
+            $tl[] = ['stage' => 'retry_dispatched', 'ts' => $nowIso, 'by' => 'ops-host-stall-monitor', 'retry' => $newRetries];
+            $res['retry_count'] = $newRetries;
+            $res['last_activity_utc'] = $nowIso;
+            $res['processed_utc'] = $nowIso;
+            $res['auto_dispatch_queued'] = $triggered;
+            $res['message'] = "توقف بیش از ۲۵ دقیقه تشخیص داده شد؛ تلاش مجدد کنترل‌شده #{$newRetries} به دیسپچر ارسال شد.";
+            $res['timeline'] = $tl;
+            aron_gh_commit_files(
+                $owner, 'ChatGPT-Agent-Backup',
+                ["aron-workspace/ops-bridge/results/{$name}" => json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n"],
+                "ops-bridge: تلاش مجدد کنترل‌شده #{$newRetries} برای درخواست متوقف ({$jid})\n\nEmployee-Type: ops-host\nWriter: system-scaffolder · ci\nVia: api",
+                $ghFn
+            );
+            @ops_telegram("⚠️ هشدارِ طولانی‌شدنِ صفِ آرون: درخواست {$jid} ({$jtype}) بیش از " . round($age / 60) . " دقیقه در وضعیت {$st} ماند؛ تلاش مجدد #{$newRetries} ارسال شد.");
+            $actions[] = ['job_id' => $jid, 'action' => 'retried', 'retry_count' => $newRetries, 'age_s' => $age];
+        }
+    }
+    return ['active' => $active, 'actions' => $actions];
+}
+
 /** Process one pending request file end-to-end via GitHub API. */
 function aron_process_one_request(string $owner, string $fileName, array $job, ?callable $ghFn = null): array {
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
     $jtype = (string) ($job['job_type'] ?? '');
     $jid = (string) ($job['job_id'] ?? pathinfo($fileName, PATHINFO_FILENAME));
-    $base = ['job_id' => $jid, 'job_type' => $jtype, 'processed_utc' => $nowIso, 'via' => 'ops-host-aron-bridge'];
+    $base = ['job_id' => $jid, 'job_type' => $jtype, 'last_activity_utc' => $nowIso, 'processed_utc' => $nowIso, 'via' => 'ops-host-aron-bridge'];
 
     if (!aron_validate_job_id($jid)) {
         $safe = substr((string) preg_replace('/[^A-Za-z0-9._-]/', '_', pathinfo($fileName, PATHINFO_FILENAME)), 0, 60);
-        $res = $base + ['status' => 'blocked_invalid_job_id', 'message' => 'شناسهٔ job_id نامعتبر و مسدود شد.'];
+        $res = $base + ['status' => 'blocked_invalid_job_id', 'stage' => 'failed', 'error_reason' => 'شناسهٔ job_id نامعتبر و مسدود شد.'];
         aron_gh_commit_files(
             $owner, 'ChatGPT-Agent-Backup',
             ["aron-workspace/ops-bridge/results/blocked-{$safe}.json" => json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n"],
@@ -548,9 +683,30 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
         return $res;
     }
 
+    if (!in_array($jtype, ARON_BRIDGE_SUPPORTED_JOBS, true)) {
+        $res = $base + [
+            'ok' => false,
+            'status' => 'unsupported_operation',
+            'stage' => 'failed',
+            'error_reason' => "نوعِ کارِ «{$jtype}» در پلِ ops-bridge پشتیبانی نمی‌شود. انواع مجاز: " . implode(', ', ARON_BRIDGE_SUPPORTED_JOBS),
+            'timeline' => [
+                ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                ['stage' => 'failed', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+            ],
+        ];
+        aron_gh_commit_files(
+            $owner, 'ChatGPT-Agent-Backup',
+            ["aron-workspace/ops-bridge/results/{$jid}.json" => json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n"],
+            "ops-bridge: اعلام صریح عملیات پشتیبانی‌نشده ({$jid})\n\nEmployee-Type: ops-host\nWriter: system-scaffolder · ci\nVia: api",
+            $ghFn
+        );
+        return $res;
+    }
+
     if (in_array($jtype, ARON_BRIDGE_APPROVAL_JOBS, true) && ($job['owner_approved'] ?? false) !== true) {
         $res = $base + [
             'status' => 'awaiting_owner_approval',
+            'stage' => 'failed',
             'message' => "کارِ پرریسک ({$jtype}) تا تأییدِ صریحِ کارفرما (owner_approved: true) اجرا نمی‌شود.",
         ];
         aron_gh_commit_files(
@@ -584,8 +740,41 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
         return $receipt;
     }
 
+    if (in_array($jtype, ARON_BRIDGE_RUNNER_JOBS, true)) {
+        $receipt = aron_runner_job_receipt($job, $jid, $jtype, $nowIso);
+        if (($receipt['status'] ?? '') === 'queued') {
+            $triggered = aron_enqueue_build_trigger($jid, $jtype);
+            $receipt['auto_dispatch_queued'] = $triggered;
+            if ($triggered) {
+                $receipt['message'] = "درخواست {$jtype} روی دیده‌بان هاست آلمان دریافت و برای اجرای خودکار به دیسپچر ابری ارسال شد.";
+            }
+        }
+        $statusLabel = ($receipt['status'] ?? '') === 'queued' ? "ثبت رسید و صف‌بندی {$jtype}" : "رد یا مسدودسازی {$jtype}";
+        [$okCgpt, $cErr] = aron_gh_commit_files(
+            $owner, 'ChatGPT-Agent-Backup',
+            ["aron-workspace/ops-bridge/results/{$jid}.json" => json_encode($receipt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n"],
+            "ops-bridge: {$statusLabel} ({$jid})\n\nEmployee-Type: ops-host\nWriter: system-scaffolder · ci\nVia: api",
+            $ghFn
+        );
+        if (!$okCgpt) {
+            return $base + ['status' => 'transient_error', 'message' => "ثبت رسید {$jtype} ناموفق بود: {$cErr}"];
+        }
+        return $receipt;
+    }
+
     if ($jtype !== 'sync_and_draft' && $jtype !== 'sync_and_approve') {
-        return ['status' => 'deferred_non_step_job', 'job_id' => $jid, 'job_type' => $jtype];
+        $res = $base + [
+            'status' => 'queued_for_host_bridge',
+            'stage' => 'queued',
+            'message' => "درخواستِ تأییدشدهٔ {$jtype} دریافت و برای مجریِ هاست صف‌بندی شد.",
+        ];
+        aron_gh_commit_files(
+            $owner, 'ChatGPT-Agent-Backup',
+            ["aron-workspace/ops-bridge/results/{$jid}.json" => json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n"],
+            "ops-bridge: صف‌بندی درخواست {$jtype} ({$jid})\n\nEmployee-Type: ops-host\nWriter: system-scaffolder · ci\nVia: api",
+            $ghFn
+        );
+        return $res;
     }
 
     $hubRaw = aron_gh_get_raw($owner, 'Agent-Project-Backup', 'Memory-Workflow/projects-hub/hub.json', $ghFn);
@@ -756,6 +945,18 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
             $out['status'] = 'ok_304';
             $out['standby'] = $sb;
             $out['etag_304_hits'] = (int) ($prev['etag_304_hits'] ?? 0) + 1;
+            if ($force || ($now - (int) ($prev['stall_checked_at'] ?? 0)) >= ARON_BRIDGE_STALL_CHECK_S) {
+                [$rcS, $ressS] = ops_gh('GET', "/repos/{$owner}/ChatGPT-Agent-Backup/contents/aron-workspace/ops-bridge/results?ref=main");
+                if ($rcS === 200 && is_array($ressS)) {
+                    $rNames = array_values(array_filter(array_map(fn($x) => is_array($x) ? (string) ($x['name'] ?? '') : '', $ressS)));
+                    $stall = aron_check_stalled_results($owner, $rNames, $now);
+                    $out['stall_checked_at'] = $now;
+                    $out['active_queue'] = $stall['active'];
+                    if (!empty($stall['actions'])) {
+                        $out['last_stall_actions'] = $stall['actions'];
+                    }
+                }
+            }
             @file_put_contents($statePath, json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
             return $out;
         }
@@ -811,14 +1012,15 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
             } else {
                 $processedNow[] = ['file' => $name, 'job_id' => $r['job_id'] ?? $name, 'status' => $st, 'step' => $r['step'] ?? null];
                 $processedTotal++;
+                $doneSet[$name] = true;
                 $elapsed = round(microtime(true) - $t0, 2);
                 ops_log("aron-bridge processed {$name} status={$st} in {$elapsed}s");
                 if ($st === 'done' && !empty($r['step'])) {
                     $badge = ($r['step_status'] ?? '') === 'done' ? '🟢 سبز (done)' : '🟡 زرد (doing)';
                     @ops_telegram("✅ پلِ خودکارِ آرون: گامِ {$r['step']} در {$elapsed} ثانیه {$badge} شد.\nدرخواست: {$name}");
-                } elseif ($st === 'queued' && ($r['job_type'] ?? '') === 'build_apk') {
-                    $v = (string) ($r['variant'] ?? 'athlete');
-                    @ops_telegram("📦 درخواست ساخت APK ({$v}) دریافت و در results/{$name} صف‌بندی شد.\nاجرا: python3 Application-Backup/Sys.scripts/aron_glass_room_sync.py process-ops");
+                } elseif ($st === 'queued' && in_array((string) ($r['job_type'] ?? ''), ARON_BRIDGE_RUNNER_JOBS, true)) {
+                    $jt = (string) ($r['job_type'] ?? 'job');
+                    @ops_telegram("📦 درخواست {$jt} دریافت و در results/{$name} صف‌بندی شد.\nاجرا: python3 Application-Backup/Sys.scripts/aron_glass_room_sync.py process-ops");
                 }
             }
         }
@@ -832,6 +1034,13 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
             }
         }
 
+        $stallInfo = ['active' => $prev['active_queue'] ?? [], 'actions' => []];
+        $stallCheckedAt = (int) ($prev['stall_checked_at'] ?? 0);
+        if ($force || ($now - $stallCheckedAt) >= ARON_BRIDGE_STALL_CHECK_S) {
+            $stallInfo = aron_check_stalled_results($owner, array_keys($doneSet), $now);
+            $stallCheckedAt = $now;
+        }
+
         $latency = round(microtime(true) - $t0, 2);
         $out = [
             'checked_at' => $now,
@@ -841,6 +1050,9 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
             'etag_304_hits' => (int) ($prev['etag_304_hits'] ?? 0),
             'pending_count' => count($stillPending),
             'pending' => $stillPending,
+            'active_queue' => $stallInfo['active'],
+            'stall_checked_at' => $stallCheckedAt,
+            'last_stall_actions' => !empty($stallInfo['actions']) ? $stallInfo['actions'] : ($prev['last_stall_actions'] ?? []),
             'alerted' => array_slice($alerted, -50),
             'processed_total' => $processedTotal,
             'last_processed' => $processedNow ? $processedNow : ($prev['last_processed'] ?? []),
