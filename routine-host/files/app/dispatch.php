@@ -134,17 +134,44 @@ function r_dispatch(array $job, string $runId, array $keys, array &$health): arr
 }
 
 // ── proof of done: the run file on the private repo's main ───────────────────────────────────────────
-function r_gh_get(string $repoPath, string $accept = 'application/vnd.github+json'): array {
-    $tok = r_secret('GITHUB_READ_TOKEN');
+function r_gh_get(string $repoPath, string $accept = 'application/vnd.github+json', int $attempts = 2, int $sleepSec = 2, ?callable $httpFn = null): array {
+    $tok = ($httpFn === null) ? r_secret('GITHUB_READ_TOKEN') : 'test-token';
     if ($tok === '') return ['code' => 0, 'body' => ''];
     $url = 'https://api.github.com/repos/' . R_PRIVATE_REPO . '/contents/' . str_replace('%2F', '/', rawurlencode($repoPath)) . '?ref=main';
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_USERAGENT => 'routine-host',
-        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $tok, 'Accept: ' . $accept]]);
-    $b = curl_exec($ch);
-    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    return ['code' => $code, 'body' => is_string($b) ? $b : ''];
+    $res = ['code' => 0, 'body' => ''];
+    $max = max(1, $attempts);
+    for ($i = 1; $i <= $max; $i++) {
+        if ($httpFn !== null) {
+            $res = $httpFn($url, $accept);
+        } else {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_USERAGENT => 'routine-host',
+                CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $tok, 'Accept: ' . $accept]]);
+            $b = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            $res = ['code' => $code, 'body' => is_string($b) ? $b : ''];
+        }
+        $code = (int) ($res['code'] ?? 0);
+        if (($code === 0 || $code === 429 || $code >= 500) && $i < $max) {
+            if ($sleepSec > 0) sleep($sleepSec);
+            continue;
+        }
+        return ['code' => $code, 'body' => (string) ($res['body'] ?? '')];
+    }
+    return ['code' => (int) ($res['code'] ?? 0), 'body' => (string) ($res['body'] ?? '')];
+}
+
+// Group newly-unknown runs into a single Telegram alert (with host label) to avoid per-run spam on transient errors.
+function r_format_unknown_alert(array $runIds, string $site = ''): ?string {
+    $ids = array_values(array_unique(array_filter(array_map('strval', $runIds), fn($s) => $s !== '')));
+    if (!$ids) return null;
+    $host = (string) (parse_url($site !== '' ? $site : r_site(), PHP_URL_HOST) ?: '');
+    $label = $host !== '' ? " ({$host})" : '';
+    if (count($ids) === 1) {
+        return "❔ هاستِ روتین{$label} نتوانست فایلِ پایانِ {$ids[0]} را از گیت‌هاب بخواند (توکن یا شبکه). بسته‌ای ساخته نشد.";
+    }
+    return "❔ هاستِ روتین{$label} نتوانست فایلِ پایانِ " . count($ids) . " اجرا را از گیت‌هاب بخواند (توکن یا شبکه). بسته‌ای ساخته نشد:\n• " . implode("\n• ", $ids);
 }
 
 function r_done_path_json(string $path): array {
@@ -287,6 +314,7 @@ function r_clock_tick(?callable $only = null): void {
     // Watch fired and packed runs for the done file (at most every 15 minutes per run).
     $byId = [];
     foreach ($jobs as $j) $byId[$j['id']] = $j;
+    $unknownNew = [];
     foreach ($runs as $runId => &$r) {
         if (!in_array($r['state'], ['fired', 'pack', 'unknown'], true)) continue;
         $job = $byId[$r['job']] ?? null;
@@ -312,7 +340,7 @@ function r_clock_tick(?callable $only = null): void {
             continue;
         }
         if ($d === 'unknown') {
-            if ($r['state'] !== 'unknown') r_notify("❔ هاستِ روتین نتوانست فایلِ پایانِ {$runId} را از گیت‌هاب بخواند (توکن یا شبکه). بسته‌ای ساخته نشد.");
+            if ($r['state'] !== 'unknown') $unknownNew[] = $runId;
             $r['was'] = $orig;
             $r['state'] = 'unknown';
             continue;
@@ -327,6 +355,8 @@ function r_clock_tick(?callable $only = null): void {
         }
     }
     unset($r);
+    $unknownMsg = r_format_unknown_alert($unknownNew);
+    if ($unknownMsg !== null) r_notify($unknownMsg);
 
     // Pick up ad-hoc manual runs (*-manual.done.json) committed on main without a prior host slot.
     r_ingest_manual_runs($jobs, $runs, $now);
