@@ -132,10 +132,50 @@ ok(empty($rBadStep['ok']) && $rBadStep['status'] === 'blocked_invalid_step', 'ou
 
 // 5. build_apk immediate receipt/queued status
 $rBuildAth = aron_build_apk_receipt(['job_id' => 'b-ath', 'job_type' => 'build_apk', 'variant' => 'athlete'], 'b-ath', '2026-12-25T20:00:00Z');
-ok(!empty($rBuildAth['ok']) && $rBuildAth['status'] === 'queued' && $rBuildAth['expected_package'] === 'com.lili.workoutplayer', 'build_apk athlete receipt queued');
+ok(!empty($rBuildAth['ok']) && $rBuildAth['status'] === 'queued' && $rBuildAth['stage'] === 'queued' && $rBuildAth['expected_package'] === 'com.lili.workoutplayer' && $rBuildAth['retry_count'] === 0, 'build_apk athlete receipt queued');
 $rBuildCoach = aron_build_apk_receipt(['job_id' => 'b-coach', 'job_type' => 'build_apk', 'variant' => 'coach'], 'b-coach', '2026-12-25T20:00:00Z');
 ok(!empty($rBuildCoach['ok']) && $rBuildCoach['status'] === 'queued' && $rBuildCoach['expected_package'] === 'com.lili.aron.coach', 'build_apk coach receipt queued');
 $rBuildBad = aron_build_apk_receipt(['job_id' => 'b-bad', 'job_type' => 'build_apk', 'variant' => 'unknown'], 'b-bad', '2026-12-25T20:00:00Z');
 ok(empty($rBuildBad['ok']) && $rBuildBad['status'] === 'error', 'build_apk invalid variant rejected');
+
+// 6. drive_ops receipts + human-approval lock + unsupported action (zero silent deferral)
+$rDrvList = aron_runner_job_receipt(['action' => 'list', 'path' => 'v21/'], 'd-list', 'drive_ops', '2026-12-26T07:00:00Z');
+ok(!empty($rDrvList['ok']) && $rDrvList['status'] === 'queued' && $rDrvList['action'] === 'list', 'drive_ops list queued');
+$rDrvNoApp = aron_runner_job_receipt(['action' => 'publish_iran_relay_24h', 'owner_approved' => false], 'd-noapp', 'drive_ops', '2026-12-26T07:00:00Z');
+ok(empty($rDrvNoApp['ok']) && $rDrvNoApp['status'] === 'awaiting_owner_approval', 'drive_ops relay without approval blocked');
+$rDrvApp = aron_runner_job_receipt(['action' => 'publish_iran_relay_24h', 'owner_approved' => true, 'approval_quote' => 'اجازه می‌دهم'], 'd-app', 'drive_ops', '2026-12-26T07:00:00Z');
+ok(!empty($rDrvApp['ok']) && $rDrvApp['status'] === 'queued', 'drive_ops relay with approval queued');
+$rDrvBad = aron_runner_job_receipt(['action' => 'delete_all'], 'd-bad', 'drive_ops', '2026-12-26T07:00:00Z');
+ok(empty($rDrvBad['ok']) && $rDrvBad['status'] === 'unsupported_operation', 'drive_ops unknown action explicitly rejected');
+
+// 7. Stall monitor: 25m -> bounded retry; 60m -> failed (stalled_timeout)
+$mockFiles = [
+    'stall-retry.json' => json_encode(['job_id' => 'stall-retry', 'job_type' => 'build_apk', 'status' => 'queued', 'last_activity_utc' => '2026-12-26T06:30:00Z', 'retry_count' => 0]),
+    'stall-fail.json'  => json_encode(['job_id' => 'stall-fail',  'job_type' => 'build_apk', 'status' => 'queued', 'last_activity_utc' => '2026-12-26T05:00:00Z', 'retry_count' => 1]),
+    'already-done.json' => json_encode(['job_id' => 'already-done', 'job_type' => 'build_apk', 'status' => 'done', 'last_activity_utc' => '2026-12-25T00:00:00Z']),
+];
+$committedBlobs = [];
+$mockGh = function (string $method, string $path, $body = null) use (&$mockFiles, &$committedBlobs): array {
+    if ($method === 'GET' && preg_match('#contents/aron-workspace/ops-bridge/results/([^?]+)#', $path, $m)) {
+        return isset($mockFiles[$m[1]]) ? [200, $mockFiles[$m[1]]] : [404, null];
+    }
+    if ($method === 'GET' && str_ends_with($path, 'ref/heads/main')) return [200, ['object' => ['sha' => 'aaa']]];
+    if ($method === 'GET' && str_contains($path, 'commits/aaa')) return [200, ['tree' => ['sha' => 'ttt']]];
+    if ($method === 'POST' && str_ends_with($path, 'blobs')) {
+        $committedBlobs[] = base64_decode((string) ($body['content'] ?? ''));
+        return [201, ['sha' => 'bbb']];
+    }
+    if ($method === 'POST' && str_ends_with($path, 'trees')) return [201, ['sha' => 'ntt']];
+    if ($method === 'POST' && str_ends_with($path, 'commits')) return [201, ['sha' => 'ncc']];
+    if ($method === 'PATCH') return [200, ['ok' => true]];
+    return [404, null];
+};
+$stallOut = aron_check_stalled_results('owner', array_keys($mockFiles), strtotime('2026-12-26T07:00:00Z'), $mockGh);
+ok(count($stallOut['active']) === 2, 'stall monitor ignores done jobs and tracks 2 active jobs');
+ok(count($stallOut['actions']) === 2, 'stall monitor produced 2 actions (retry + fail)');
+ok($stallOut['actions'][0]['action'] === 'retried' && $stallOut['actions'][0]['retry_count'] === 1, '30m stalled job retried once');
+ok($stallOut['actions'][1]['action'] === 'marked_failed', '120m stalled job marked failed');
+$failedPayload = json_decode((string) ($committedBlobs[1] ?? '{}'), true);
+ok(($failedPayload['status'] ?? '') === 'failed' && ($failedPayload['stage'] ?? '') === 'stalled_timeout', 'failed payload has stalled_timeout');
 
 echo "OK: aron_bridge_watch tests passed ({$pass} assertions)\n";
