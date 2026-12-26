@@ -31,6 +31,7 @@ const ARON_BRIDGE_MAX_LINES = 8;
 const ARON_BRIDGE_EMPTY_MARKER = '_هنوز گزارشی برای این گام ثبت نشده است._';
 const ARON_BRIDGE_EMPLOYEES = ['claude', 'gemini', 'codex', 'grok', 'chatgpt', 'cursor'];
 const ARON_BRIDGE_APPROVAL_JOBS = ['bazaar_publish', 'avatar_render', 'sync_and_approve'];
+const ARON_BRIDGE_FAST_JOBS = ['sync_and_draft', 'sync_and_approve', 'bazaar_status'];
 const ARON_BRIDGE_RUNNER_JOBS = ['build_apk', 'drive_ops', 'android_device_test', 'iran_fetch', 'web_preview'];
 const ARON_BRIDGE_SUPPORTED_JOBS = [
     'sync_and_draft', 'sync_and_approve', 'build_apk', 'drive_ops',
@@ -45,6 +46,28 @@ const ARON_BRIDGE_STALL_CHECK_S = 300;   // every 5 min check queued/building jo
 const ARON_BRIDGE_STALL_RETRY_S = 1500;  // 25 min -> controlled retry + alert
 const ARON_BRIDGE_STALL_FAIL_S = 3600;   // 60 min -> mark failed (stalled_timeout) + alert
 const ARON_BRIDGE_MAX_RETRIES = 2;
+
+function aron_job_lane(string $jtype): string {
+    return in_array($jtype, ARON_BRIDGE_FAST_JOBS, true) ? 'fast' : 'heavy';
+}
+
+function aron_estimate_duration_s(string $jtype, array $job = []): int {
+    if ($jtype === 'sync_and_draft' || $jtype === 'sync_and_approve') return 25;
+    if ($jtype === 'drive_ops') return 45;
+    if ($jtype === 'build_apk') return 300;
+    if ($jtype === 'android_device_test') {
+        $steps = is_array($job['steps'] ?? null) ? $job['steps'] : (is_array($job['actions'] ?? null) ? $job['actions'] : []);
+        $hasBuild = false;
+        foreach ($steps as $s) {
+            if (is_array($s) && strtolower((string) ($s['action'] ?? '')) === 'build_and_install') {
+                $hasBuild = true;
+                break;
+            }
+        }
+        return $hasBuild ? 240 : 120;
+    }
+    return 60;
+}
 const ARON_BRIDGE_BOOKISH = [
     'قرار بود بررسی شود',
     'قرار بود ساخته شود',
@@ -536,6 +559,8 @@ function aron_runner_job_receipt(array $job, string $jid, string $jtype, string 
     $base = [
         'job_id' => $jid,
         'job_type' => $jtype,
+        'queue_lane' => aron_job_lane($jtype),
+        'estimated_duration_s' => aron_estimate_duration_s($jtype, $job),
         'received_utc' => $nowIso,
         'last_activity_utc' => $nowIso,
         'processed_utc' => $nowIso,
@@ -802,7 +827,16 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
     $jtype = (string) ($job['job_type'] ?? '');
     $jid = (string) ($job['job_id'] ?? pathinfo($fileName, PATHINFO_FILENAME));
-    $base = ['job_id' => $jid, 'job_type' => $jtype, 'last_activity_utc' => $nowIso, 'processed_utc' => $nowIso, 'via' => 'ops-host-aron-bridge'];
+    $base = [
+        'job_id' => $jid,
+        'job_type' => $jtype,
+        'queue_lane' => aron_job_lane($jtype),
+        'estimated_duration_s' => aron_estimate_duration_s($jtype, $job),
+        'received_utc' => $nowIso,
+        'last_activity_utc' => $nowIso,
+        'processed_utc' => $nowIso,
+        'via' => 'ops-host-aron-bridge',
+    ];
 
     if (!aron_validate_job_id($jid)) {
         $safe = substr((string) preg_replace('/[^A-Za-z0-9._-]/', '_', pathinfo($fileName, PATHINFO_FILENAME)), 0, 60);
@@ -1004,15 +1038,25 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
         'central_commit' => substr($shaOrErr, 0, 10),
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
 
+    $doneIso = gmdate('Y-m-d\TH:i:s\Z');
     $resultObj = $base + [
         'status' => 'done',
+        'stage' => 'done',
         'step' => $stepNum,
         'step_status' => $applied['status'],
         'rc' => 0,
         'central_commit' => substr($shaOrErr, 0, 10),
+        'finished_utc' => $doneIso,
         'output' => $summaryOut,
         'stderr' => '',
+        'timeline' => [
+            ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+            ['stage' => 'central_synced', 'ts' => $doneIso, 'by' => 'ops-host-aron-bridge', 'commit' => substr($shaOrErr, 0, 10)],
+            ['stage' => 'done', 'ts' => $doneIso, 'by' => 'ops-host-aron-bridge'],
+        ],
     ];
+    $resultObj['last_activity_utc'] = $doneIso;
+    $resultObj['processed_utc'] = $doneIso;
 
     $cgptFiles = $applied['chapter_files'];
     $cgptFiles["aron-workspace/ops-bridge/results/{$jid}.json"] = json_encode($resultObj, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
@@ -1023,6 +1067,30 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
         $resultObj['result_commit_error'] = $cErr;
     }
     return $resultObj;
+}
+
+/** Partition and order pending jobs so lightweight fast-lane ops (sync_and_draft/sync_and_approve/bazaar_status) always run before heavy jobs. */
+function aron_order_pending_jobs(array $jobsByName): array {
+    $fast = [];
+    $heavy = [];
+    foreach ($jobsByName as $name => $job) {
+        $jt = is_array($job) ? (string) ($job['job_type'] ?? '') : '';
+        if (aron_job_lane($jt) === 'fast') {
+            $fast[$name] = $job;
+        } else {
+            $heavy[$name] = $job;
+        }
+    }
+    ksort($fast);
+    ksort($heavy);
+    return $fast + $heavy;
+}
+
+/** Decide whether ETag If-None-Match may be used (MUST bypass when pending items remain to prevent 304 starvation deadlock). */
+function aron_effective_req_etag(array $prev, bool $force): string {
+    if ($force) return '';
+    if (!empty($prev['pending']) || ((int) ($prev['pending_count'] ?? 0)) > 0) return '';
+    return (string) ($prev['req_etag'] ?? '');
 }
 
 /** Fast ETag poll + automated executor. Safe to call every ~10s from bus_tick() or immediately from webhook. */
@@ -1066,13 +1134,14 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
         }
 
         // ETag check on requests directory (304 Not Modified = zero GitHub API rate cost!)
-        $etag = $force ? '' : (string) ($prev['req_etag'] ?? '');
+        // Bypass ETag whenever pending items exist so a transient error can never deadlock behind 304.
+        $etag = aron_effective_req_etag($prev, $force);
         $reqUrl = "https://api.github.com/repos/{$owner}/ChatGPT-Agent-Backup/contents/aron-workspace/ops-bridge/requests?ref=main";
         $hdrs = [
             "Authorization: Bearer {$token}",
             'Accept: application/vnd.github+json',
             'X-GitHub-Api-Version: 2022-11-28',
-            'User-Agent: holding-ops-aron-bridge/2.0',
+            'User-Agent: holding-ops-aron-bridge/2.1',
         ];
         if ($etag !== '') $hdrs[] = "If-None-Match: {$etag}";
         $newEtag = '';
@@ -1130,28 +1199,37 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
             }
         }
 
-        $pendingItems = [];
+        $pendingNames = [];
         foreach ($reqs as $item) {
             if (!is_array($item) || !isset($item['name'])) continue;
             $name = (string) $item['name'];
             if (!str_ends_with($name, '.json') || str_ends_with($name, '.template.json')) continue;
-            if (!isset($doneSet[$name])) $pendingItems[$name] = $item;
+            if (!isset($doneSet[$name])) $pendingNames[] = $name;
         }
-        ksort($pendingItems);
+        sort($pendingNames);
 
-        $processedNow = [];
+        // Preload pending JSONs so fast-lane ops (sync_and_draft, sync_and_approve, bazaar_status) ALWAYS run before heavy ops.
+        $loadedJobs = [];
         $stillPending = [];
-        $deferredAlerts = [];
-        $alerted = is_array($prev['alerted'] ?? null) ? $prev['alerted'] : [];
-        $processedTotal = (int) ($prev['processed_total'] ?? 0);
-
-        foreach ($pendingItems as $name => $item) {
+        $transientErrors = [];
+        foreach ($pendingNames as $name) {
             $raw = aron_gh_get_raw($owner, 'ChatGPT-Agent-Backup', "aron-workspace/ops-bridge/requests/{$name}");
             $job = $raw !== null ? json_decode($raw, true) : null;
             if (!is_array($job)) {
                 $stillPending[] = $name;
+                $transientErrors[] = ['file' => $name, 'error' => 'failed_to_read_request_json', 'at' => gmdate('c')];
                 continue;
             }
+            $loadedJobs[$name] = $job;
+        }
+        $orderedJobs = aron_order_pending_jobs($loadedJobs);
+
+        $processedNow = [];
+        $deferredAlerts = [];
+        $alerted = is_array($prev['alerted'] ?? null) ? $prev['alerted'] : [];
+        $processedTotal = (int) ($prev['processed_total'] ?? 0);
+
+        foreach ($orderedJobs as $name => $job) {
             $r = aron_process_one_request($owner, $name, $job);
             $st = (string) ($r['status'] ?? '');
             if ($st === 'deferred_non_step_job') {
@@ -1159,9 +1237,17 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
                 if (!in_array($name, $alerted, true)) $deferredAlerts[] = $name;
             } elseif ($st === 'transient_error') {
                 $stillPending[] = $name;
-                ops_log("aron-bridge transient error on {$name}: " . ($r['message'] ?? ''));
+                $errMsg = (string) ($r['message'] ?? 'transient_error');
+                $transientErrors[] = ['file' => $name, 'error' => $errMsg, 'at' => gmdate('c')];
+                ops_log("aron-bridge transient error on {$name}: {$errMsg}");
             } else {
-                $processedNow[] = ['file' => $name, 'job_id' => $r['job_id'] ?? $name, 'status' => $st, 'step' => $r['step'] ?? null];
+                $processedNow[] = [
+                    'file' => $name,
+                    'job_id' => $r['job_id'] ?? $name,
+                    'lane' => $r['queue_lane'] ?? aron_job_lane((string) ($r['job_type'] ?? '')),
+                    'status' => $st,
+                    'step' => $r['step'] ?? null,
+                ];
                 $processedTotal++;
                 $doneSet[$name] = true;
                 $elapsed = round(microtime(true) - $t0, 2);
@@ -1193,14 +1279,17 @@ function ops_aron_bridge_watch_tick(bool $force = false): array {
         }
 
         $latency = round(microtime(true) - $t0, 2);
+        // Never persist req_etag if any pending items remain; otherwise next poll gets 304 and starves them.
+        $savedEtag = empty($stillPending) ? ($newEtag !== '' ? $newEtag : $etag) : '';
         $out = [
             'checked_at' => $now,
             'status' => 'ok',
             'standby' => $sb,
-            'req_etag' => $newEtag !== '' ? $newEtag : $etag,
+            'req_etag' => $savedEtag,
             'etag_304_hits' => (int) ($prev['etag_304_hits'] ?? 0),
             'pending_count' => count($stillPending),
             'pending' => $stillPending,
+            'last_transient_error' => !empty($transientErrors) ? end($transientErrors) : ($prev['last_transient_error'] ?? null),
             'active_queue' => $stallInfo['active'],
             'stall_checked_at' => $stallCheckedAt,
             'last_stall_actions' => !empty($stallInfo['actions']) ? $stallInfo['actions'] : ($prev['last_stall_actions'] ?? []),

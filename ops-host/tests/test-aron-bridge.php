@@ -232,4 +232,20 @@ ok(!empty($dDone['ok']) && empty($dDone['skipped_duplicate']) && count($activeDi
 $stallSkip = aron_check_stalled_results('lili2001mua-cmd', ['job-live-1.json'], strtotime('2026-12-26T13:00:00Z'), $mockActiveGh);
 ok(count($stallSkip['actions']) === 1 && ($stallSkip['actions'][0]['action'] ?? '') === 'skipped_active_run' && ($stallSkip['actions'][0]['active_run_id'] ?? 0) === 9001, '25m stall monitor skips retry while workflow_run is active');
 
+// 13. ETag bypass on pending items (prevents 304 starvation deadlock after transient error)
+ok(aron_effective_req_etag(['req_etag' => '"abc"', 'pending' => [], 'pending_count' => 0], false) === '"abc"', 'etag used when no pending items');
+ok(aron_effective_req_etag(['req_etag' => '"abc"', 'pending' => ['sync-draft-533.json'], 'pending_count' => 1], false) === '', 'etag bypassed when pending items exist');
+ok(aron_effective_req_etag(['req_etag' => '"abc"', 'pending' => [], 'pending_count' => 0], true) === '', 'etag bypassed on force tick');
+
+// 14. Fast-lane priority ordering (lightweight sync ops always run before heavy android/build jobs)
+$ordered = aron_order_pending_jobs([
+    'a-heavy-android.json' => ['job_type' => 'android_device_test'],
+    'z-fast-draft.json' => ['job_type' => 'sync_and_draft'],
+    'b-heavy-build.json' => ['job_type' => 'build_apk'],
+    'm-fast-approve.json' => ['job_type' => 'sync_and_approve'],
+]);
+ok(array_keys($ordered) === ['m-fast-approve.json', 'z-fast-draft.json', 'a-heavy-android.json', 'b-heavy-build.json'], 'fast-lane jobs prioritized before heavy jobs');
+ok(aron_job_lane('sync_and_draft') === 'fast' && aron_job_lane('android_device_test') === 'heavy', 'lane classification matches fast/heavy');
+ok(aron_estimate_duration_s('sync_and_draft') <= 60 && aron_estimate_duration_s('android_device_test', ['steps' => [['action' => 'launch']]]) <= 180, 'ETA estimates sensible');
+
 echo "OK: aron_bridge_watch tests passed ({$pass} assertions)\n";
