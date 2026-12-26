@@ -204,7 +204,32 @@ $mockDispGh = function (string $method, string $path, $body = null) use (&$dispa
     return [404, null];
 };
 $d1 = aron_dispatch_github_workflow('lili2001mua-cmd', 'ChatGPT-Agent-Backup', 'aron-drive-ops.yml', ['job_id' => 'j1'], $mockDispGh);
-ok(!empty($d1['ok']) && $d1['http'] === 204 && count($dispatched) === 1, 'drive_ops workflow dispatch succeeded');
+ok(!empty($d1['ok']) && $d1['http'] === 204 && empty($d1['skipped_duplicate']) && count($dispatched) === 1, 'drive_ops workflow dispatch succeeded');
 ok(($dispatched[0]['body']['inputs']['job_id'] ?? '') === 'j1', 'workflow dispatch passes job_id input');
+
+// 10. Duplicate dispatch & 25m stall-retry suppressed when an active workflow_run exists for the same job_id
+$activeDispatched = [];
+$mockActiveGh = function (string $method, string $path, $body = null) use (&$activeDispatched): array {
+    if ($method === 'GET' && str_contains($path, '/runs?per_page=')) {
+        return [200, ['workflow_runs' => [
+            ['id' => 9001, 'status' => 'in_progress', 'display_title' => 'Aron Android Device Test (job-live-1)', 'created_at' => '2026-12-26T12:40:00Z'],
+            ['id' => 9002, 'status' => 'completed', 'display_title' => 'Aron Android Device Test (job-done-1)', 'created_at' => '2026-12-26T12:00:00Z'],
+        ]]];
+    }
+    if ($method === 'GET' && str_contains($path, 'results/job-live-1.json')) {
+        return [200, json_encode(['job_id' => 'job-live-1', 'job_type' => 'android_device_test', 'status' => 'queued', 'last_activity_utc' => '2026-12-26T12:30:00Z', 'retry_count' => 0])];
+    }
+    if ($method === 'POST' && str_ends_with($path, '/dispatches')) {
+        $activeDispatched[] = $body;
+        return [204, null];
+    }
+    return [404, null];
+};
+$dSkip = aron_dispatch_github_workflow('lili2001mua-cmd', 'ChatGPT-Agent-Backup', 'aron-android-device-test.yml', ['job_id' => 'job-live-1'], $mockActiveGh);
+ok(!empty($dSkip['ok']) && !empty($dSkip['skipped_duplicate']) && ($dSkip['active_run_id'] ?? 0) === 9001 && count($activeDispatched) === 0, 'duplicate dispatch skipped for active run');
+$dDone = aron_dispatch_github_workflow('lili2001mua-cmd', 'ChatGPT-Agent-Backup', 'aron-android-device-test.yml', ['job_id' => 'job-done-1'], $mockActiveGh);
+ok(!empty($dDone['ok']) && empty($dDone['skipped_duplicate']) && count($activeDispatched) === 1, 'completed run does not block new dispatch');
+$stallSkip = aron_check_stalled_results('lili2001mua-cmd', ['job-live-1.json'], strtotime('2026-12-26T13:00:00Z'), $mockActiveGh);
+ok(count($stallSkip['actions']) === 1 && ($stallSkip['actions'][0]['action'] ?? '') === 'skipped_active_run' && ($stallSkip['actions'][0]['active_run_id'] ?? 0) === 9001, '25m stall monitor skips retry while workflow_run is active');
 
 echo "OK: aron_bridge_watch tests passed ({$pass} assertions)\n";

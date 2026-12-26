@@ -634,14 +634,56 @@ function aron_runner_job_receipt(array $job, string $jid, string $jtype, string 
     ];
 }
 
+/** Check whether a GitHub Actions workflow already has an active (queued/in_progress/pending) run for the given job_id. */
+function aron_find_active_workflow_run(string $owner, string $repo, string $workflow, string $jobId, ?callable $ghFn = null): ?array {
+    if ($jobId === '') return null;
+    $fn = $ghFn ?? 'ops_gh';
+    [$code, $resp] = $fn('GET', "/repos/{$owner}/{$repo}/actions/workflows/{$workflow}/runs?per_page=15");
+    if ($code !== 200 || !is_array($resp) || !is_array($resp['workflow_runs'] ?? null)) {
+        return null;
+    }
+    $activeStatuses = ['queued', 'in_progress', 'waiting', 'pending', 'requested'];
+    $needle = "({$jobId})";
+    foreach ($resp['workflow_runs'] as $run) {
+        if (!is_array($run)) continue;
+        $status = (string) ($run['status'] ?? '');
+        if (!in_array($status, $activeStatuses, true)) continue;
+        $title = (string) ($run['display_title'] ?? $run['name'] ?? '');
+        if (str_contains($title, $needle)) {
+            return [
+                'id' => (int) ($run['id'] ?? 0),
+                'status' => $status,
+                'created_at' => (string) ($run['created_at'] ?? ''),
+                'title' => $title,
+            ];
+        }
+    }
+    return null;
+}
+
 /** Dispatch a dedicated GitHub Actions workflow on ChatGPT-Agent-Backup (zero secrets in ChatGPT, OIDC/KVM on runner). */
 function aron_dispatch_github_workflow(string $owner, string $repo, string $workflow, array $inputs = [], ?callable $ghFn = null): array {
     $fn = $ghFn ?? 'ops_gh';
+    $jobId = (string) ($inputs['job_id'] ?? '');
+    if ($jobId !== '') {
+        $activeRun = aron_find_active_workflow_run($owner, $repo, $workflow, $jobId, $fn);
+        if ($activeRun !== null) {
+            return [
+                'ok' => true,
+                'http' => 200,
+                'workflow' => $workflow,
+                'skipped_duplicate' => true,
+                'active_run_id' => $activeRun['id'],
+                'active_run_status' => $activeRun['status'],
+                'error' => '',
+            ];
+        }
+    }
     $body = ['ref' => 'main'];
     if (!empty($inputs)) $body['inputs'] = $inputs;
     [$code, $resp] = $fn('POST', "/repos/{$owner}/{$repo}/actions/workflows/{$workflow}/dispatches", $body);
     $ok = ($code === 204 || $code === 200 || $code === 201);
-    return ['ok' => $ok, 'http' => $code, 'workflow' => $workflow, 'error' => $ok ? '' : (is_array($resp) ? (string) ($resp['message'] ?? "HTTP {$code}") : "HTTP {$code}")];
+    return ['ok' => $ok, 'http' => $code, 'workflow' => $workflow, 'skipped_duplicate' => false, 'error' => $ok ? '' : (is_array($resp) ? (string) ($resp['message'] ?? "HTTP {$code}") : "HTTP {$code}")];
 }
 
 /** Drop a trigger file into sibling control.hohedoc.ir/var/aron-build-req/ so routine.hohe1.ir fires aron-build-apk within ~10s. */
@@ -699,6 +741,19 @@ function aron_check_stalled_results(string $owner, array $resultNames, int $nowT
             @ops_telegram("🚨 توقفِ صفِ پلِ آرون: درخواست {$jid} ({$jtype}) بیش از " . round($age / 60) . " دقیقه بی‌حرکت ماند و به وضعیت failed (stalled_timeout) منتقل شد.");
             $actions[] = ['job_id' => $jid, 'action' => 'marked_failed', 'age_s' => $age];
         } elseif ($age >= ARON_BRIDGE_STALL_RETRY_S && $retries < ARON_BRIDGE_MAX_RETRIES) {
+            if (isset(ARON_BRIDGE_WORKFLOW_MAP[$jtype])) {
+                $activeRun = aron_find_active_workflow_run($owner, 'ChatGPT-Agent-Backup', ARON_BRIDGE_WORKFLOW_MAP[$jtype], $jid, $ghFn);
+                if ($activeRun !== null) {
+                    $actions[] = [
+                        'job_id' => $jid,
+                        'action' => 'skipped_active_run',
+                        'active_run_id' => $activeRun['id'],
+                        'active_run_status' => $activeRun['status'],
+                        'age_s' => $age,
+                    ];
+                    continue;
+                }
+            }
             $nowIso = gmdate('Y-m-d\TH:i:s\Z', $nowTs);
             $newRetries = $retries + 1;
             if (isset(ARON_BRIDGE_WORKFLOW_MAP[$jtype])) {
