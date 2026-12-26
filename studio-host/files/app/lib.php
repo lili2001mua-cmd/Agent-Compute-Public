@@ -52,7 +52,10 @@ function studio_key_ok(): bool {
 // in this way may call only the jobs listed in run.php ($oidc_jobs).
 const STUDIO_OIDC_ISS = 'https://token.actions.githubusercontent.com';
 const STUDIO_OIDC_AUD = 'studio.hohedoc.ir';
-if (!defined('STUDIO_OIDC_REPOS')) define('STUDIO_OIDC_REPOS', [strtolower(hv_repo('Agent-Project-Backup', __DIR__ . '/..'))]);
+if (!defined('STUDIO_OIDC_REPOS')) define('STUDIO_OIDC_REPOS', [
+    strtolower(hv_repo('Agent-Project-Backup', __DIR__ . '/..')),
+    strtolower(hv_repo('ChatGPT-Agent-Backup', __DIR__ . '/..')),
+]);
 
 function studio_b64url(string $s): string { return (string) base64_decode(strtr($s, '-_', '+/') . str_repeat('=', (4 - strlen($s) % 4) % 4)); }
 

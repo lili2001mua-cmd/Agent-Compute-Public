@@ -178,4 +178,33 @@ ok($stallOut['actions'][1]['action'] === 'marked_failed', '120m stalled job mark
 $failedPayload = json_decode((string) ($committedBlobs[1] ?? '{}'), true);
 ok(($failedPayload['status'] ?? '') === 'failed' && ($failedPayload['stage'] ?? '') === 'stalled_timeout', 'failed payload has stalled_timeout');
 
+// 8. android_device_test receipts + security policy lock (zero ADB exposure / secrets)
+$rAdtOk = aron_runner_job_receipt([
+    'steps' => [['action' => 'install', 'drive_path' => 'v22/AronAthlete-v22.zip']],
+    'device_state_key' => 'aron-533-v1',
+], 'adt-ok', 'android_device_test', '2026-12-26T08:40:00Z');
+ok(!empty($rAdtOk['ok']) && $rAdtOk['status'] === 'queued' && $rAdtOk['executor'] === 'github-actions-kvm' && $rAdtOk['step_count'] === 1, 'android_device_test valid request queued');
+
+$rAdtEmpty = aron_runner_job_receipt(['steps' => []], 'adt-empty', 'android_device_test', '2026-12-26T08:40:00Z');
+ok(empty($rAdtEmpty['ok']) && $rAdtEmpty['status'] === 'invalid_request', 'android_device_test empty steps rejected');
+
+$rAdtAdb = aron_runner_job_receipt([
+    'adb_port' => 5555,
+    'steps' => [['action' => 'launch', 'package' => 'com.lili.workoutplayer']],
+], 'adt-adb', 'android_device_test', '2026-12-26T08:40:00Z');
+ok(empty($rAdtAdb['ok']) && $rAdtAdb['status'] === 'blocked_security_policy', 'android_device_test adb_port blocked');
+
+// 9. Workflow dispatch routing for drive_ops and android_device_test
+$dispatched = [];
+$mockDispGh = function (string $method, string $path, $body = null) use (&$dispatched): array {
+    if ($method === 'POST' && str_ends_with($path, '/dispatches')) {
+        $dispatched[] = ['path' => $path, 'body' => $body];
+        return [204, null];
+    }
+    return [404, null];
+};
+$d1 = aron_dispatch_github_workflow('lili2001mua-cmd', 'ChatGPT-Agent-Backup', 'aron-drive-ops.yml', ['job_id' => 'j1'], $mockDispGh);
+ok(!empty($d1['ok']) && $d1['http'] === 204 && count($dispatched) === 1, 'drive_ops workflow dispatch succeeded');
+ok(($dispatched[0]['body']['inputs']['job_id'] ?? '') === 'j1', 'workflow dispatch passes job_id input');
+
 echo "OK: aron_bridge_watch tests passed ({$pass} assertions)\n";

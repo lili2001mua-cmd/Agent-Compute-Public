@@ -31,10 +31,14 @@ const ARON_BRIDGE_MAX_LINES = 8;
 const ARON_BRIDGE_EMPTY_MARKER = '_هنوز گزارشی برای این گام ثبت نشده است._';
 const ARON_BRIDGE_EMPLOYEES = ['claude', 'gemini', 'codex', 'grok', 'chatgpt', 'cursor'];
 const ARON_BRIDGE_APPROVAL_JOBS = ['bazaar_publish', 'avatar_render', 'sync_and_approve'];
-const ARON_BRIDGE_RUNNER_JOBS = ['build_apk', 'drive_ops', 'iran_fetch', 'web_preview'];
+const ARON_BRIDGE_RUNNER_JOBS = ['build_apk', 'drive_ops', 'android_device_test', 'iran_fetch', 'web_preview'];
 const ARON_BRIDGE_SUPPORTED_JOBS = [
     'sync_and_draft', 'sync_and_approve', 'build_apk', 'drive_ops',
-    'iran_fetch', 'web_preview', 'bazaar_status', 'bazaar_publish', 'avatar_render',
+    'android_device_test', 'iran_fetch', 'web_preview', 'bazaar_status', 'bazaar_publish', 'avatar_render',
+];
+const ARON_BRIDGE_WORKFLOW_MAP = [
+    'drive_ops' => 'aron-drive-ops.yml',
+    'android_device_test' => 'aron-android-device-test.yml',
 ];
 const ARON_BRIDGE_POLL_MIN_S = 10;
 const ARON_BRIDGE_STALL_CHECK_S = 300;   // every 5 min check queued/building jobs
@@ -527,7 +531,7 @@ function aron_build_apk_receipt(array $job, string $jid, string $nowIso): array 
     ];
 }
 
-/** Build an immediate receipt/queued status object for runner-backed jobs (drive_ops, iran_fetch, web_preview). */
+/** Build an immediate receipt/queued status object for runner-backed jobs (drive_ops, android_device_test, iran_fetch, web_preview). */
 function aron_runner_job_receipt(array $job, string $jid, string $jtype, string $nowIso): array {
     $base = [
         'job_id' => $jid,
@@ -572,6 +576,51 @@ function aron_runner_job_receipt(array $job, string $jid, string $jtype, string 
         }
         $base['action'] = $action;
         if (!empty($job['path'])) $base['path'] = (string) $job['path'];
+        $base['executor'] = 'github-actions-oidc';
+    } elseif ($jtype === 'android_device_test') {
+        // Security lock: never allow exposing ADB ports, remote ADB hosts, or passing secrets/keystores
+        foreach (['adb_host', 'adb_port', 'expose_adb', 'public_adb', 'keystore', 'keystore_password', 'signing_key'] as $forbidden) {
+            if (!empty($job[$forbidden])) {
+                return $base + [
+                    'ok' => false,
+                    'status' => 'blocked_security_policy',
+                    'stage' => 'failed',
+                    'error_reason' => "فیلدِ ممنوعهٔ «{$forbidden}» در درخواست android_device_test مسدود شد؛ هیچ درگاه عمومی ADB یا کلید/رمزی مجاز نیست.",
+                    'timeline' => [
+                        ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                        ['stage' => 'failed', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                    ],
+                ];
+            }
+        }
+        $steps = $job['steps'] ?? $job['actions'] ?? null;
+        if (!is_array($steps) || count($steps) === 0) {
+            return $base + [
+                'ok' => false,
+                'status' => 'invalid_request',
+                'stage' => 'failed',
+                'error_reason' => 'درخواست android_device_test باید آرایهٔ غیرخالی steps (یا actions) داشته باشد.',
+                'timeline' => [
+                    ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                    ['stage' => 'failed', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                ],
+            ];
+        }
+        if (count($steps) > 40) {
+            return $base + [
+                'ok' => false,
+                'status' => 'invalid_request',
+                'stage' => 'failed',
+                'error_reason' => 'تعداد گام‌های android_device_test بیش از سقف مجاز (۴۰ گام) است.',
+                'timeline' => [
+                    ['stage' => 'received', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                    ['stage' => 'failed', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
+                ],
+            ];
+        }
+        $base['executor'] = 'github-actions-kvm';
+        if (!empty($job['device_state_key'])) $base['device_state_key'] = (string) $job['device_state_key'];
+        $base['step_count'] = count($steps);
     }
     return $base + [
         'ok' => true,
@@ -583,6 +632,16 @@ function aron_runner_job_receipt(array $job, string $jid, string $jtype, string 
             ['stage' => 'queued', 'ts' => $nowIso, 'by' => 'ops-host-aron-bridge'],
         ],
     ];
+}
+
+/** Dispatch a dedicated GitHub Actions workflow on ChatGPT-Agent-Backup (zero secrets in ChatGPT, OIDC/KVM on runner). */
+function aron_dispatch_github_workflow(string $owner, string $repo, string $workflow, array $inputs = [], ?callable $ghFn = null): array {
+    $fn = $ghFn ?? 'ops_gh';
+    $body = ['ref' => 'main'];
+    if (!empty($inputs)) $body['inputs'] = $inputs;
+    [$code, $resp] = $fn('POST', "/repos/{$owner}/{$repo}/actions/workflows/{$workflow}/dispatches", $body);
+    $ok = ($code === 204 || $code === 200 || $code === 201);
+    return ['ok' => $ok, 'http' => $code, 'workflow' => $workflow, 'error' => $ok ? '' : (is_array($resp) ? (string) ($resp['message'] ?? "HTTP {$code}") : "HTTP {$code}")];
 }
 
 /** Drop a trigger file into sibling control.hohedoc.ir/var/aron-build-req/ so routine.hohe1.ir fires aron-build-apk within ~10s. */
@@ -610,7 +669,7 @@ function aron_check_stalled_results(string $owner, array $resultNames, int $nowT
         $res = json_decode($raw, true);
         if (!is_array($res)) continue;
         $st = (string) ($res['status'] ?? '');
-        if (!in_array($st, ['queued', 'building', 'uploading', 'ready_for_build_runner'], true)) continue;
+        if (!in_array($st, ['queued', 'building', 'uploading', 'running', 'ready_for_build_runner'], true)) continue;
 
         $lastStr = (string) ($res['last_activity_utc'] ?? $res['processed_utc'] ?? $res['received_utc'] ?? '');
         $lastTs = $lastStr !== '' ? (int) strtotime($lastStr) : 0;
@@ -642,7 +701,12 @@ function aron_check_stalled_results(string $owner, array $resultNames, int $nowT
         } elseif ($age >= ARON_BRIDGE_STALL_RETRY_S && $retries < ARON_BRIDGE_MAX_RETRIES) {
             $nowIso = gmdate('Y-m-d\TH:i:s\Z', $nowTs);
             $newRetries = $retries + 1;
-            $triggered = aron_enqueue_build_trigger($jid, (string) ($res['variant'] ?? $jtype), $baseRoot);
+            if (isset(ARON_BRIDGE_WORKFLOW_MAP[$jtype])) {
+                $dRes = aron_dispatch_github_workflow($owner, 'ChatGPT-Agent-Backup', ARON_BRIDGE_WORKFLOW_MAP[$jtype], ['job_id' => $jid], $ghFn);
+                $triggered = !empty($dRes['ok']);
+            } else {
+                $triggered = aron_enqueue_build_trigger($jid, (string) ($res['variant'] ?? $jtype), $baseRoot);
+            }
             $tl = is_array($res['timeline'] ?? null) ? $res['timeline'] : [];
             $tl[] = ['stage' => 'retry_dispatched', 'ts' => $nowIso, 'by' => 'ops-host-stall-monitor', 'retry' => $newRetries];
             $res['retry_count'] = $newRetries;
@@ -742,11 +806,17 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
 
     if (in_array($jtype, ARON_BRIDGE_RUNNER_JOBS, true)) {
         $receipt = aron_runner_job_receipt($job, $jid, $jtype, $nowIso);
+        $workflow = ARON_BRIDGE_WORKFLOW_MAP[$jtype] ?? null;
         if (($receipt['status'] ?? '') === 'queued') {
-            $triggered = aron_enqueue_build_trigger($jid, $jtype);
-            $receipt['auto_dispatch_queued'] = $triggered;
-            if ($triggered) {
-                $receipt['message'] = "درخواست {$jtype} روی دیده‌بان هاست آلمان دریافت و برای اجرای خودکار به دیسپچر ابری ارسال شد.";
+            if ($workflow !== null) {
+                $receipt['dispatch_target'] = "github-actions:{$owner}/ChatGPT-Agent-Backup/{$workflow}";
+                $receipt['message'] = "درخواست {$jtype} روی دیده‌بان هاست آلمان دریافت و به مجریِ اختصاصی ({$workflow}) ارسال شد.";
+            } else {
+                $triggered = aron_enqueue_build_trigger($jid, $jtype);
+                $receipt['auto_dispatch_queued'] = $triggered;
+                if ($triggered) {
+                    $receipt['message'] = "درخواست {$jtype} روی دیده‌بان هاست آلمان دریافت و برای اجرای خودکار به دیسپچر ابری ارسال شد.";
+                }
             }
         }
         $statusLabel = ($receipt['status'] ?? '') === 'queued' ? "ثبت رسید و صف‌بندی {$jtype}" : "رد یا مسدودسازی {$jtype}";
@@ -758,6 +828,14 @@ function aron_process_one_request(string $owner, string $fileName, array $job, ?
         );
         if (!$okCgpt) {
             return $base + ['status' => 'transient_error', 'message' => "ثبت رسید {$jtype} ناموفق بود: {$cErr}"];
+        }
+        if (($receipt['status'] ?? '') === 'queued' && $workflow !== null) {
+            $dRes = aron_dispatch_github_workflow($owner, 'ChatGPT-Agent-Backup', $workflow, ['job_id' => $jid], $ghFn);
+            $receipt['auto_dispatch_queued'] = !empty($dRes['ok']);
+            $receipt['workflow_dispatch'] = $dRes;
+            if (empty($dRes['ok'])) {
+                ops_log("aron-bridge workflow dispatch failed for {$jid} ({$workflow}): " . ($dRes['error'] ?? 'unknown'));
+            }
         }
         return $receipt;
     }
