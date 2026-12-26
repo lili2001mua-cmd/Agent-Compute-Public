@@ -290,6 +290,12 @@ function door_dispatch(array $req, string $id): array {
     if ($action === 'portal_sync') {
         require_once __DIR__ . '/stylist_admin_bridge.php';
         [$c, $r] = stylist_portal_sync_files(is_array($req['files'] ?? null) ? $req['files'] : []);
+        if (empty($r['ok']) && ($r['error'] ?? '') === 'arvan_s3_credentials_missing') {
+            $relayed = door_relay_to_primary_bridge($req, $id, $actor, 60);
+            if ($relayed !== null) {
+                [$c, $r] = $relayed;
+            }
+        }
         door_log("$id actor=$actor portal_sync code=$c ok=" . (!empty($r['ok']) ? '1' : '0'));
         return [$c, $r];
     }
