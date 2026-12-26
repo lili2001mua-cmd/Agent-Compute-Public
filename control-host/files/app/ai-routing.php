@@ -290,3 +290,18 @@ function ai_handle_executors_set(array $in): array {
     ctl_log('process-executors-set ' . $pk . '=' . $alias);
     return ['code' => 200, 'body' => ['ok' => true, 'executors' => $exec]];
 }
+
+/** Periodic cron sync: keep local ai-accounts-catalog.json and ai-process-executors.json aligned with GitHub main. */
+function ai_routing_tick(int $intervalSec = 900, bool $force = false): bool {
+    $stamp = function_exists('ctl_json_read') ? ctl_json_read('ai-routing-sync.json', []) : [];
+    $now = time();
+    if (!$force && is_array($stamp) && (($stamp['at'] ?? 0) > $now - $intervalSec)) {
+        return false;
+    }
+    ai_load_catalog();
+    ai_load_executors();
+    if (function_exists('ctl_json_write')) {
+        ctl_json_write('ai-routing-sync.json', ['at' => $now]);
+    }
+    return true;
+}
