@@ -33,17 +33,18 @@ for s in ops sites control apps studio tg trainer routine; do
   t="$BASE/${s}.hohedoc.ir/app/tick.php"
   [ -f "$d" ] || [ -f "$t" ] || continue
   (
+    exec 9>&-
     if [ "$DO_DEPLOY" = "1" ] && [ -f "$d" ]; then
-      timeout 120 "$PHP_BIN" "$d" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s-deploy rc=$?" >> "$LOG"
+      timeout -k 10 120 "$PHP_BIN" "$d" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s-deploy rc=$?" >> "$LOG"
       case "$s" in
         sites|apps|studio|tg|trainer)
           if [ -f "$t" ]; then
-            timeout 120 "$PHP_BIN" "$t" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s-tick rc=$?" >> "$LOG"
+            timeout -k 10 120 "$PHP_BIN" "$t" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s-tick rc=$?" >> "$LOG"
           fi
           ;;
       esac
     elif [ -f "$t" ]; then
-      timeout 55 "$PHP_BIN" "$t" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s-tick rc=$?" >> "$LOG"
+      timeout -k 10 55 "$PHP_BIN" "$t" >> "$LOG" 2>&1 || echo "$(date -u +%FT%TZ) WARN $s-tick rc=$?" >> "$LOG"
     fi
   ) &
   pids+=($!)

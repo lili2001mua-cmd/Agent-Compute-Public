@@ -89,7 +89,7 @@ try {
             $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
             $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
             if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
-                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-lili-tg-backup >/dev/null 2>&1 &');
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-lili-tg-backup >/dev/null 2>&1 9>&- &');
             } else {
                 dh_lili_tg_backup();
             }
@@ -101,7 +101,7 @@ try {
             $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
             $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
             if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
-                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-holding-drive-door >/dev/null 2>&1 &');
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-holding-drive-door >/dev/null 2>&1 9>&- &');
             } else {
                 dh_holding_drive_door_sync(false);
                 dh_holding_drive_bus_drain();
@@ -116,7 +116,7 @@ try {
         $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
         $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
         if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
-            @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-mysites-inc >/dev/null 2>&1 &');
+            @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-mysites-inc >/dev/null 2>&1 9>&- &');
         } else {
             dh_mysites_incremental();
         }
@@ -126,7 +126,7 @@ try {
             $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
             $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
             if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
-                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-github-mirror >/dev/null 2>&1 &');
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-github-mirror >/dev/null 2>&1 9>&- &');
             } else {
                 dh_github_mirror();
             }
@@ -137,7 +137,7 @@ try {
             $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
             $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
             if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
-                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-github-warm-standby >/dev/null 2>&1 &');
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-github-warm-standby >/dev/null 2>&1 9>&- &');
             } else {
                 dh_github_warm_standby();
             }
@@ -148,7 +148,7 @@ try {
             $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
             $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
             if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
-                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-github-warm-standby-tier2 >/dev/null 2>&1 &');
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-github-warm-standby-tier2 >/dev/null 2>&1 9>&- &');
             } else {
                 dh_github_warm_standby_tier2();
             }
