@@ -934,9 +934,12 @@ function stylist_admin_sync_portal_shell(): array {
         return ['synced' => false, 'reason' => 'no_s3_creds'];
     }
     $targets = [
+        'index.html',
+        'ios/index.html',
         'launch/index.html',
         'offline/index.html',
         'sw.js',
+        'js/portal-core.js',
         'js/device-lock.js',
         'assets/lock-mirror.jpg',
         'windows/index.html',
