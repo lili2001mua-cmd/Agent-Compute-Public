@@ -73,8 +73,10 @@ $ok('warm-standby stale > 48h → diverged', ops_sync_watch_warm_standby(
 $rGwsDiv = ops_sync_watch_run($mk(['sites.hohe1.ir' => [
     'deployed' => ['version' => '1'], 'vault' => ['keys' => ['A']],
     'github_warm_standby' => ['ok' => false, 'owner' => 'liliumesorkh-art', 'repos_failed' => 1, 'utc' => $freshUtc],
+    'github_warm_standby_tier2' => ['ok' => false, 'owner' => 'lili2026mua-create', 'repos_quarantined' => 1, 'utc' => $freshUtc],
 ]]), $nowTs);
 $ok('run() flags github-warm-standby divergence for Telegram alert', in_array('github-warm-standby', $rGwsDiv['diverged'], true));
+$ok('run() flags github-warm-standby-tier2 divergence for Telegram alert', in_array('github-warm-standby-tier2', $rGwsDiv['diverged'], true));
 
 exec('rm -rf ' . escapeshellarg(OPS_ROOT));
 echo $bad === 0 ? "✅ test-sync-watch green\n" : "⛔ $bad failing\n";

@@ -21,6 +21,7 @@ require_once __DIR__ . '/stylist_admin_bridge.php';
 require_once __DIR__ . '/cluster_switch_console.php';
 if (is_file(__DIR__ . '/github_mirror.php')) require_once __DIR__ . '/github_mirror.php';
 if (is_file(__DIR__ . '/github_warm_standby.php')) require_once __DIR__ . '/github_warm_standby.php';
+if (is_file(__DIR__ . '/github_warm_standby_tier2.php')) require_once __DIR__ . '/github_warm_standby_tier2.php';
 if (is_file(__DIR__ . '/lili_tg_backup.php')) require_once __DIR__ . '/lili_tg_backup.php';
 if (is_file(__DIR__ . '/holding_drive_door.php')) require_once __DIR__ . '/holding_drive_door.php';
 set_time_limit(0);
@@ -38,6 +39,15 @@ if (in_array('--bg-github-warm-standby', $argv ?? [], true)) {
         if (function_exists('dh_github_warm_standby')) dh_github_warm_standby($forceGws);
     } catch (Throwable $e) {
         dh_state_set('github_warm_standby_error', substr($e->getMessage(), 0, 200));
+    }
+    exit(0);
+}
+if (in_array('--bg-github-warm-standby-tier2', $argv ?? [], true)) {
+    try {
+        $forceGws2 = in_array('--force', $argv ?? [], true);
+        if (function_exists('dh_github_warm_standby_tier2')) dh_github_warm_standby_tier2($forceGws2);
+    } catch (Throwable $e) {
+        dh_state_set('github_warm_standby_tier2_error', substr($e->getMessage(), 0, 200));
     }
     exit(0);
 }
@@ -133,6 +143,17 @@ try {
             }
         }
     } catch (Throwable $e) { dh_state_set('github_warm_standby_error', substr($e->getMessage(), 0, 200)); }
+    try {
+        if (function_exists('dh_github_warm_standby_tier2')) {
+            $phpBin = (defined('PHP_BINARY') && PHP_BINARY !== '' && @is_executable(PHP_BINARY)) ? PHP_BINARY : '/usr/local/bin/php';
+            $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
+            if (function_exists('exec') && !in_array('exec', $disabled, true) && @is_executable($phpBin)) {
+                @exec(escapeshellarg($phpBin) . ' ' . escapeshellarg(__FILE__) . ' --bg-github-warm-standby-tier2 >/dev/null 2>&1 &');
+            } else {
+                dh_github_warm_standby_tier2();
+            }
+        }
+    } catch (Throwable $e) { dh_state_set('github_warm_standby_tier2_error', substr($e->getMessage(), 0, 200)); }
     try { dh_mysites_monthly_drill(); } catch (Throwable $e) { dh_state_set('mysites_drill_error', substr($e->getMessage(), 0, 200)); }   // monthly automated backup chain & drill report (STY-02)
     try { dh_branch_tick(); } catch (Throwable $e) { dh_state_set('branch_ops_error', substr($e->getMessage(), 0, 200)); }   // each site records its own result; never stops the queue
     dh_run_jobs();      // each job records its own error; a broken queue must not stop the weekly digest

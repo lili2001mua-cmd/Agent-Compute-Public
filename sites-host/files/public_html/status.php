@@ -29,6 +29,10 @@ echo json_encode([
     'mysites_inc_error' => $st['mysites_inc_error'] ?? null,
     'github_mirror' => $st['github_mirror'] ?? (object) [],  // 6h dual-bridge GitHub mirror -> LILI/Mirror-GitHub (app/github_mirror.php)
     'github_mirror_error' => $st['github_mirror_error'] ?? null,
+    'github_warm_standby' => $st['github_warm_standby'] ?? null,
+    'github_warm_standby_error' => $st['github_warm_standby_error'] ?? null,
+    'github_warm_standby_tier2' => $st['github_warm_standby_tier2'] ?? null,
+    'github_warm_standby_tier2_error' => $st['github_warm_standby_tier2_error'] ?? null,
     'de_mirror_error' => $st['de_mirror_error'] ?? null,
     'db_parity_error' => $st['db_parity_error'] ?? null,
     'stylist_admin_error' => $st['stylist_admin_error'] ?? null,
