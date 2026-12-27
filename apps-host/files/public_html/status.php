@@ -8,7 +8,7 @@ header('X-Robots-Tag: noindex');
 $deployed = @json_decode((string) @file_get_contents(apps_var('deployed.json')), true) ?: null;
 $lastTick = (int) @file_get_contents(apps_var('last-tick.txt'));
 $present = [];
-foreach (['ADMIN_KEY', 'RELAY_SECRET'] as $k) $present[$k] = apps_secret($k) !== '';
+foreach (['ADMIN_KEY', 'RELAY_SECRET', 'GROK_BUILD_API_KEY'] as $k) $present[$k] = apps_secret($k) !== '';
 // vault: state + key NAMES only (never a value) — lets the holding compare the two bridges' vaults by name.
 $vj = @json_decode((string) @file_get_contents(apps_var('vault.json')), true);
 $vault = is_array($vj) ? ['state' => $vj['state'] ?? null, 'keys' => array_values(array_filter((array) ($vj['keys'] ?? []), 'is_string'))] : null;

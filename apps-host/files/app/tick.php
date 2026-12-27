@@ -4,13 +4,13 @@
 // then cleans expired outputs. CLI only.
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require __DIR__ . '/jobs.php';
-hv_sync(APPS_ROOT, ['GH_TOKEN' => 'gh-write-host.php']);   // holding-vault -> ../secrets-extra-vault.php
+hv_sync(APPS_ROOT, ['GH_TOKEN' => 'gh-write-host.php', 'GROK_BUILD_API_KEY' => 'grok-build-api-key.php']);   // holding-vault -> ../secrets-extra-vault.php
 set_time_limit(0);
 ini_set('memory_limit', '512M');
 file_put_contents(apps_var('last-tick.txt'), (string) time());
 // What the cron itself can see — the Drive leg runs here, not on the web side (booleans only, never a value).
 $cli = [];
-foreach (['ADMIN_KEY', 'RELAY_SECRET'] as $k) $cli[$k] = apps_secret($k) !== '';
+foreach (['ADMIN_KEY', 'RELAY_SECRET', 'GROK_BUILD_API_KEY'] as $k) $cli[$k] = apps_secret($k) !== '';
 file_put_contents(apps_var('cli-secrets.json'), json_encode($cli));
 foreach (['secrets.php', 'secrets-extra.php'] as $f) if (is_file(APPS_ROOT . "/$f")) @chmod(APPS_ROOT . "/$f", 0600);   // no manual chmod step
 try { apps_refresh_drive_mirror(); } catch (Throwable $e) { apps_log('drive-mirror', $e->getMessage()); }

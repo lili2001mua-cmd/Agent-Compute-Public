@@ -45,3 +45,16 @@ No Telegram session, no GitHub token and no Higgsfield key are read.
 Live since 1405-08-07: first real upload, a 28 MB app zip, md5 verified by Drive in 79 s.
 
 After any change under `files/`, run `python3 apps-host/build-manifest.py`.
+
+## Universal Android Emulator Bridge (`app/grok_emu.php`)
+
+Exposes five inline jobs (`emu_probe`, `emu_launch`, `emu_status`, `emu_followup`, `emu_artifacts`) so **every AI employee** (`ChatGPT`, `Claude`, `Gemini`, `Grok`, `Codex`, `Cursor`) can drive the KVM Android emulator hosted in **Grok Build Cloud Agents** (`android-emulator` environment) using only repo-native pass auth (`X-Apps-Nonce` / `X-Apps-Ref`) — zero API keys in GitHub or chat.
+
+- **On-host secret (never in git):** place `<?php return 'YOUR_KEY';` in `<home>/holding-vault/grok-build-api-key.php` (synced to `secrets-extra-vault.php` every minute by `tick.php`) or `'GROK_BUILD_API_KEY' => '...'` in `secrets-extra.php` (`0600`). `status.php` exposes only the boolean `secrets_present.GROK_BUILD_API_KEY`.
+- **Unified holding CLI (for all AIs):**
+  - `python3 Agent-Project-Backup/Sys.scripts/door_cli.py emulator probe`
+  - `python3 Agent-Project-Backup/Sys.scripts/door_cli.py emulator launch --prompt "<scenario>" [--apk-url "<https://...>"] [--env android-emulator] [--wait]`
+  - `python3 Agent-Project-Backup/Sys.scripts/door_cli.py emulator status <agent_id>`
+  - `python3 Agent-Project-Backup/Sys.scripts/door_cli.py emulator followup <agent_id> --prompt "<text>" [--steer]`
+  - `python3 Agent-Project-Backup/Sys.scripts/door_cli.py emulator artifacts <agent_id>`
+

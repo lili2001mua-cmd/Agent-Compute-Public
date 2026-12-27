@@ -8,6 +8,7 @@
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/js_extract.php';
 require_once __DIR__ . '/relay_dl.php';
+require_once __DIR__ . '/grok_emu.php';
 
 // ---------------------------------------------------------------- installable apps → Drive
 // Replaces app-release-publish.yml and workout-apk-to-drive.yml (private Actions). The Claude session builds and signs
