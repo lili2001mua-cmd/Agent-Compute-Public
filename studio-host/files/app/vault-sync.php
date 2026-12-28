@@ -250,7 +250,7 @@ if (!function_exists('hv_sync')) {
             foreach ($map as $key => $file) {
                 $t = @include $dir . '/' . $file;
                 $t = is_string($t) ? trim($t) : '';
-                if (!preg_match('/^(github_pat_|ghp_|ghs_|v1\.)[A-Za-z0-9_.\-]{20,}$/', $t)) { $state = "unreadable $file"; continue; }
+                if (!preg_match('/^(github_pat_|ghp_|ghs_|v1\.|grok_|key_)[A-Za-z0-9_.\-]{20,}$/', $t)) { $state = "unreadable $file"; continue; }
                 $out[$key] = $t;
             }
         }
