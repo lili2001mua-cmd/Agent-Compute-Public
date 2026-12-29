@@ -154,7 +154,16 @@ function tg_drive_folder(string $name, string $parent): string {
     return (string) $b['id'];
 }
 function tg_drive_pool_folder(string $key): string {
-    return tg_drive_folder($key, tg_drive_folder('telegram', tg_drive_folder('intake-pool', TG_POOL_PARENT_ID)));
+    $parent = TG_POOL_PARENT_ID;
+    if (function_exists('hohe_backup_drive')) {
+        try {
+            $res = hohe_backup_drive(TG_BASE);
+            if (!empty($res[2]) && is_string($res[2])) $parent = $res[2];
+        } catch (Throwable $e) {
+            // fallback to TG_POOL_PARENT_ID in isolated unit tests
+        }
+    }
+    return tg_drive_folder($key, tg_drive_folder('telegram', tg_drive_folder('intake-pool', $parent)));
 }
 
 /** Resumable upload with a session kept in $sessFile. Returns Drive's file JSON, or null when $deadline passed. */
