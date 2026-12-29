@@ -67,6 +67,9 @@ function board_head(string $md): array {
     if (!preg_match('/^---\n(.*?)\n---/s', $md, $m)) return [];
     preg_match_all('/^(\w+):\s*(\S+)/m', $m[1], $kv, PREG_SET_ORDER);
     $h = []; foreach ($kv as $x) $h[$x[1]] = $x[2];
+    if (preg_match('/^topic:\s*(.+)$/m', $m[1], $tm)) {
+        $h['topic'] = trim($tm[1], " \t\r\n\"'");
+    }
     return $h;
 }
 
@@ -379,9 +382,9 @@ function board_build(): array {
     foreach (($cr === 200 ? $rl : []) as $f) {
         if (!str_ends_with($f['name'], '.md')) continue;
         $k = substr($f['name'], 0, -3); $seen[$k] = 1;
-        if (($heads[$k]['sha'] ?? '') === $f['sha']) continue;
+        if (($heads[$k]['sha'] ?? '') === $f['sha'] && !empty($heads[$k]['_v2'])) continue;
         $t = gh_raw('Memory-Workflow/intake-pool/reports/' . $f['name']);
-        if ($t !== null) $heads[$k] = ['sha' => $f['sha']] + board_head($t);
+        if ($t !== null) $heads[$k] = ['sha' => $f['sha'], '_v2' => 1] + board_head($t);
     }
     foreach (array_keys($heads) as $k) if (!isset($seen[$k])) unset($heads[$k]);
     board_write('report-heads.json', $heads);
@@ -404,10 +407,12 @@ function board_build(): array {
         }
     }
     $topics = board_topics(array_values(array_unique(array_merge(array_keys($by), array_keys((array) board_read('extra.json', ['b8034' => 1]))))), $nidx, $plainMap, $pool);
-    $about = function (string $k) use ($topics, $tax): array {
+    $about = function (string $k) use ($topics, $tax, $heads): array {
         $t = $topics[$k] ?? [];
         $r = $t['root'] ?? null; $sb = $t['sub'] ?? null;
-        return ['topic' => (string) (($t['plain'] ?? '') ?: ($t['topic'] ?? '')), 'desc' => (string) ($t['desc'] ?? ''),
+        $repTopic = trim((string) ($heads[$k]['topic'] ?? ''));
+        $topicText = (string) (($t['plain'] ?? '') ?: (($t['topic'] ?? '') ?: $repTopic));
+        return ['topic' => $topicText, 'desc' => (string) ($t['desc'] ?? ''),
                 'tax_root' => $r ? ($tax[$r]['title'] ?? $r) : null, 'tax_sub' => ($r && $sb) ? ($tax[$r]['subs'][$sb] ?? $sb) : null];
     };
     $s3runs = board_step3_runs();
@@ -481,7 +486,7 @@ function board_build(): array {
         $title = $titles[$k] ?? '';
         // the bundle's own problem line (same as the waiting list) before the top mapping point — b8239 turned into its
         // first upgrade's name the moment it left the queue (1405-08-18)
-        if ($title === '') $title = trim(preg_replace('/\s+/', ' ', (string) ($topics[$k]['topic'] ?? '')), " .");
+        if ($title === '') $title = trim(preg_replace('/\s+/', ' ', (string) (($topics[$k]['topic'] ?? '') ?: ($heads[$k]['topic'] ?? ''))), " .");
         if ($title === '') {
             usort($es, fn($a, $b) => ($b['score'] ?? 0) <=> ($a['score'] ?? 0));
             $title = (string) ($es[0]['point'] ?? '');
@@ -575,8 +580,9 @@ function board_build(): array {
         array_unshift($b['flags'], 'کارِ گامِ ۳ روی برنچِ ' . $stranded[$b['key']] . ' مانده و به main نرسیده — تا نیاید، این‌جا «نگاشت ثبت نشده» دیده می‌شود');
     }
     unset($b);
-    // ⛔ ترتیبِ ورود به هر مرحله (خواستِ کاربر ۱۴۰۵-۰۸-۲۱): هر تیک مرحلهٔ هر بسته را با تیکِ قبل مقایسه می‌کند و لحظهٔ عوض‌شدن را
-    //    نگه می‌دارد (var/stage-since.json ، دقتِ یک تیکِ ۵ دقیقه‌ای). بستهٔ تازه‌دیده با بذرِ بالا شروع می‌کند. اپ با step_since مرتب می‌کند.
+    // ⛔ ترتیبِ نمایشِ بسته‌ها (تصمیمِ مالک ۱۴۰۵-۱۰-۰۸): همیشه جدیدترین بسته بالاترین باشد.
+    //    زمانِ واقعی در stage-since.json و step_since_real نگه داشته می‌شود؛ برای سازگاریِ فوری با APK نصب‌شده
+    //    (که step_since را صعودی مرتب می‌کند)، step_since معکوسِ زمان (4102444800 - t) فرستاده می‌شود تا جدیدترین بالا بیاید.
     $since = board_read('stage-since.json', []);
     $keep = [];
     foreach ($out as &$b) {
@@ -585,11 +591,21 @@ function board_build(): array {
             $seed = (int) ($b['_seed'] ?? 0);
             $rec = ['step' => $b['step'], 't' => (!is_array($rec) && $seed > 0) ? $seed : time()];
         }
-        $keep[$k] = $rec; $b['step_since'] = (int) $rec['t']; unset($b['_seed']);
+        $ts = (int) $rec['t'];
+        $keep[$k] = $rec;
+        $b['step_since_real'] = $ts;
+        $b['step_since'] = $ts > 0 ? max(1, 4102444800 - $ts) : 0;
+        unset($b['_seed']);
     }
     unset($b);
     board_write('stage-since.json', $keep);
-    usort($out, fn($a, $b) => strcmp($b['date'], $a['date']));
+    usort($out, function ($a, $b) {
+        $c = ($b['step_since_real'] ?? 0) <=> ($a['step_since_real'] ?? 0);
+        if ($c !== 0) return $c;
+        $c = strcmp(board_jdigits((string) ($b['date'] ?? '')), board_jdigits((string) ($a['date'] ?? '')));
+        if ($c !== 0) return $c;
+        return strnatcasecmp((string) ($b['key'] ?? ''), (string) ($a['key'] ?? ''));
+    });
     $count = ['3' => 0, 'up' => 0, '3.6' => 0, '4' => 0];
     foreach ($out as $b) $count[$b['step']]++;
     return ['at' => time(), 'population' => count($out), 'count' => $count, 'queue' => $queue,
