@@ -27,4 +27,8 @@ return [
     'host_plan'   => ['roles' => [], 'args' => ['date' => 'str:[0-9]{4}-[0-9]{2}-[0-9]{2}'], 'retry' => true, 'tg' => true],
     // phase 10 (B2) — internal only: mode live, one planned bundle Telegram → Drive per job slice (resumable)
     'host_pull'   => ['roles' => [], 'args' => ['date' => 'str:[0-9]{4}-[0-9]{2}-[0-9]{2}', 'key' => 'str:b[0-9]{1,12}'], 'retry' => true, 'tg' => true],
+    // phase 11 — internal only: host-bridge one-button intake, delivery, and temporary Drive link cleanup (zero private Actions)
+    'button_intake'       => ['roles' => [], 'args' => ['key' => 'str:(b[0-9]{1,8})?', 'req_id' => 'str:.{0,40}'], 'retry' => true, 'tg' => true],
+    'button_deliver'      => ['roles' => [], 'args' => ['key' => 'str:b[0-9]{1,8}'], 'retry' => true, 'tg' => true],
+    'button_revoke_drive' => ['roles' => [], 'args' => ['key' => 'str:.{0,20}', 'permissions' => 'json'], 'retry' => true],
 ];

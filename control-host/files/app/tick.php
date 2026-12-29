@@ -63,7 +63,7 @@ $__bpoll = (int) (getenv('C_POLL_SECONDS') !== false ? getenv('C_POLL_SECONDS') 
 $__blk = @fopen(ctl_var('button-poll.lock'), 'c');
 if ($__bpoll > 0 && $__blk && flock($__blk, LOCK_EX | LOCK_NB)) {
     for ($__t = 30; $__t <= $__bpoll; $__t += 30) {
-        if (!in_array(btn_read()['stage'] ?? '', ['step3', 'delivering'], true)) break;
+        if (!in_array(btn_read()['stage'] ?? '', ['queued', 'step1', 'step2', 'step3', 'delivering'], true)) break;
         sleep(30);
         try { btn_tick(); } catch (Throwable $e) { ctl_log('button tick(poll) ' . substr($e->getMessage(), 0, 200)); }
     }

@@ -465,16 +465,29 @@ if ($op === 'session-command') {
         out(502, ['ok' => false, 'error' => 'commit failed: ' . $sha]);
     }
     if ($button) {
-        // «دوباره همین بسته» (تصمیمِ کاربر ۱۴۰۵-۰۸-۲۱): کلیدِ بستهٔ شکست‌خورده ⇒ همان بسته از جایی که ایستاده ادامه می‌یابد (بی کشیدنِ تازه)
+        // ⛔ ۱۴۰۵-۱۰-۰۸ (دستورِ مالک): دکمهٔ «بستهٔ تازه» دیگر اکشنِ مخزنِ خصوصی (button-chain.yml) را دیسپچ نمی‌کند؛
+        //    درخواست مستقیم به صفِ پلِ هاستِ تلگرام (var/intake-req) می‌رود (صفر دقیقه GitHub Actionsِ خصوصی).
         $rk = (string) ($in['key'] ?? '');
-        $inputs = ['mode' => 'intake'] + (preg_match('/^b[0-9]{1,8}$/', $rk) ? ['key' => $rk] : []);
-        [$dc, , $draw] = gh('POST', '/repos/' . CTL_REPO . '/actions/workflows/button-chain.yml/dispatches', ['ref' => CTL_BRANCH, 'inputs' => $inputs]);
-        ctl_log("session-command $task -> button-chain dispatch http=$dc");
-        if ($dc !== 204) {
-            btn_update(fn(array $x) => btn_set($x, 'failed', ['error' => 'شروعِ زنجیره روی گیت‌هاب نشد (HTTP ' . $dc . ')', 'note' => 'queued', 'at_stage' => 'queued']));
-            out(502, ['ok' => false, 'error' => 'button-chain dispatch failed: HTTP ' . $dc . ' ' . mb_substr($draw, 0, 200), 'button' => btn_public()]);
+        $wantKey = preg_match('/^b[0-9]{1,8}$/', $rk) ? $rk : '';
+        $dir = ctl_var('intake-req');
+        if (!is_dir($dir)) @mkdir($dir, 0750, true);
+        if (function_exists('hv_align_web_owner')) hv_align_web_owner($dir, 0750);
+        $reqFile = $dir . '/' . time() . '-' . ($bs['id'] ?? gmdate('YmdHis')) . '.json';
+        $reqData = [
+            'id' => (string) ($bs['id'] ?? ''),
+            'key' => $wantKey,
+            'at' => time(),
+            'device' => (string) ($_SERVER['HTTP_X_HC_DEVICE'] ?? ''),
+        ];
+        $written = @file_put_contents($reqFile . '.tmp', json_encode($reqData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false
+            && @rename($reqFile . '.tmp', $reqFile);
+        if ($written && function_exists('hv_align_web_owner')) hv_align_web_owner($reqFile, 0640);
+        ctl_log("session-command $task -> host-bridge intake-req written=" . ($written ? '1' : '0') . ($wantKey !== '' ? " key=$wantKey" : ''));
+        if (!$written) {
+            btn_update(fn(array $x) => btn_set($x, 'failed', ['error' => 'ثبتِ درخواست روی صفِ هاستِ تلگرام نشد', 'note' => 'queued', 'at_stage' => 'queued']));
+            out(502, ['ok' => false, 'error' => 'failed to write intake-req', 'button' => btn_public()]);
         }
-        out(200, ['ok' => true, 'task' => $task, 'path' => $path, 'commit' => $sha, 'fire' => 'button-chain', 'button' => btn_public()]);
+        out(200, ['ok' => true, 'task' => $task, 'path' => $path, 'commit' => $sha, 'fire' => 'host-bridge', 'button' => btn_public()]);
     }
     // درخواستِ آتش: routine.hohedoc.ir (session-command-fire.php) سشن را با job=session-command اجرا می‌کند.
     // coalesce: اگر برای همین task درخواستی در صف است، دوباره نگذار — سشنِ آتش‌شده همهٔ inbox را می‌خواند.
