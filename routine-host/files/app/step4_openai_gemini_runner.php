@@ -144,42 +144,88 @@ function rt_step4_openai_gemini_run(
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $oaiHdrs = ['Content-Type: application/json', 'Authorization: Bearer ' . $oaiToken, 'User-Agent: routine-hohedoc'];
     [$oc, $ob] = $openaiHttpFn !== null ? $openaiHttpFn($oaiUrl, $oaiHdrs, $oaiBody) : rt_nightly_http_post($oaiUrl, $oaiHdrs, $oaiBody, 75);
-    if ((int) $oc === 429) {
-        return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} در گامِ ۴ (429)", 'code' => 429, 'retry' => 3600];
-    }
-    if ((int) $oc < 200 || (int) $oc >= 300 || !is_string($ob)) {
-        return ['state' => 'pack', 'why' => "پاسخِ خطای OpenAI در گامِ ۴ (HTTP {$oc})"];
-    }
-    rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? 'codex'), $oaiModel, 'trainer.step4', $ob);
-    $oj = json_decode($ob, true);
-    $rawText = trim((string) ($oj['output_text'] ?? ''));
-    if ($rawText === '' && is_array($oj['output'] ?? null)) {
-        foreach ($oj['output'] as $item) {
-            if (!is_array($item)) continue;
-            foreach (($item['content'] ?? []) as $c) {
-                if (is_array($c) && isset($c['text'])) $rawText .= $c['text'];
+    $oc = (int) $oc;
+    $usedGeminiFallback = false;
+    $finalModel = $oaiModel;
+    $sessionId = '';
+    $parsed = null;
+
+    if (($oc === 429 || $oc >= 500 || $oc === 0) && $gemToken !== '') {
+        // Symmetric fallback: Codex hit 429/5xx while Gemini helper is configured -> Gemini takes over Step-4 Phase-A JSON audit
+        $gemMgrUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$gemModel}:generateContent";
+        $gemMgrBody = (string) json_encode([
+            'systemInstruction' => ['parts' => [['text' => $oaiInstructions]]],
+            'contents' => [['role' => 'user', 'parts' => [['text' => $oaiInput]]]],
+            'generationConfig' => [
+                'temperature' => 0.15,
+                'maxOutputTokens' => 3000,
+                'responseMimeType' => 'application/json',
+            ],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $gemMgrHdrs = ['Content-Type: application/json', 'x-goog-api-key: ' . $gemToken, 'User-Agent: routine-hohedoc-step4-fallback'];
+        [$gmc, $gmb] = $geminiHttpFn !== null ? $geminiHttpFn($gemMgrUrl, $gemMgrHdrs, $gemMgrBody) : rt_step3_http_post($gemMgrUrl, $gemMgrHdrs, $gemMgrBody, 75);
+        if ((int) $gmc >= 200 && (int) $gmc < 300 && is_string($gmb)) {
+            $gmj = json_decode($gmb, true);
+            $gmText = '';
+            foreach (($gmj['candidates'][0]['content']['parts'] ?? []) as $pt) {
+                if (is_array($pt) && isset($pt['text'])) $gmText .= (string) $pt['text'];
+            }
+            $gmParsed = json_decode(trim($gmText), true);
+            if (is_array($gmParsed) && trim((string) ($gmParsed['effectiveness_report_md'] ?? '')) !== '') {
+                $usedGeminiFallback = true;
+                $parsed = $gmParsed;
+                $finalModel = $gemModel;
+                $sessionId = 'gemini-fallback-' . $runId;
+                $um = $gmj['usageMetadata'] ?? [];
+                rt_ai_record_usage($cvar, (string) ($helperCfg['alias'] ?? 'acct-gemini-main'), 'gemini', $gemModel, 'trainer.step4.fallback', (string) json_encode([
+                    'usage' => ['input_tokens' => (int) ($um['promptTokenCount'] ?? 0), 'output_tokens' => (int) ($um['candidatesTokenCount'] ?? 0)],
+                ]));
+                if (function_exists('r_log')) r_log("step4-hybrid {$runId}: codex HTTP {$oc} -> Gemini manager fallback succeeded ({$gemModel})");
             }
         }
-        $rawText = trim($rawText);
-    }
-    $parsed = json_decode($rawText, true);
-    if (!is_array($parsed) || trim((string) ($parsed['effectiveness_report_md'] ?? '')) === '') {
-        return ['state' => 'pack', 'why' => 'خروجیِ JSON ممیزیِ گامِ ۴ ناقص بود'];
     }
 
-    // 4. Commit ONLY safe Phase-A files to codex/step4-<key>-<YYYYMMDDHHMM> (zero destructive ops)
+    if (!$usedGeminiFallback) {
+        if ($oc === 429) {
+            return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} در گامِ ۴ (429)", 'code' => 429, 'retry' => 3600];
+        }
+        if ($oc < 200 || $oc >= 300 || !is_string($ob)) {
+            return ['state' => 'pack', 'why' => "پاسخِ خطای OpenAI در گامِ ۴ (HTTP {$oc})"];
+        }
+        rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? 'codex'), $oaiModel, 'trainer.step4', $ob);
+        $oj = json_decode($ob, true);
+        $sessionId = (string) ($oj['id'] ?? '');
+        $rawText = trim((string) ($oj['output_text'] ?? ''));
+        if ($rawText === '' && is_array($oj['output'] ?? null)) {
+            foreach ($oj['output'] as $item) {
+                if (!is_array($item)) continue;
+                foreach (($item['content'] ?? []) as $c) {
+                    if (is_array($c) && isset($c['text'])) $rawText .= $c['text'];
+                }
+            }
+            $rawText = trim($rawText);
+        }
+        $parsed = json_decode($rawText, true);
+        if (!is_array($parsed) || trim((string) ($parsed['effectiveness_report_md'] ?? '')) === '') {
+            return ['state' => 'pack', 'why' => 'خروجیِ JSON ممیزیِ گامِ ۴ ناقص بود'];
+        }
+    }
+
+    // 4. Commit ONLY safe Phase-A files (zero destructive ops)
     $ts = gmdate('YmdHi');
     $nowUtc = gmdate('Y-m-d\TH:i:s\Z');
-    $branch = "codex/step4-{$key}-{$ts}";
-    $execLabel = $helperStatus === 'ok' ? 'codex+gemini' : 'codex';
+    $branch = ($usedGeminiFallback ? 'gemini' : 'codex') . "/step4-{$key}-{$ts}";
+    $execLabel = $usedGeminiFallback ? 'gemini-fallback' : ($helperStatus === 'ok' ? 'codex+gemini' : 'codex');
+    $effHelperStatus = $usedGeminiFallback ? "codex_http_{$oc}_fallback_to_gemini" : $helperStatus;
+    $hAlias = is_array($helperCfg) ? (string) ($helperCfg['alias'] ?? 'acct-gemini-main') : 'acct-gemini-main';
 
     $feedbackObj = [
         'key' => $key,
         'run_id' => $runId,
         'at_utc' => $nowUtc,
         'executor' => $execLabel,
-        'manager_model' => $oaiModel,
-        'helper_status' => $helperStatus,
+        'manager_model' => $finalModel,
+        'helper_status' => $effHelperStatus,
         'slipped_node' => (string) ($parsed['slipped_node'] ?? 'none'),
         'summary' => (string) ($parsed['summary'] ?? ''),
         'recommendations' => is_array($parsed['recommendations'] ?? null) ? array_values($parsed['recommendations']) : [],
@@ -199,7 +245,7 @@ function rt_step4_openai_gemini_run(
         'executor' => $execLabel,
         'audit_branch' => $branch,
     ];
-    $reportHeader = "<!-- step4-phase-a: {$execLabel} · manager={$oaiModel} · helper={$helperStatus} · idea_keep_drive="
+    $reportHeader = "<!-- step4-phase-a: {$execLabel} · manager={$finalModel} · helper={$effHelperStatus} · idea_keep_drive="
         . ($ideaKeepDrive ? 'yes' : 'no') . " · run={$runId} · utc={$nowUtc} -->\n\n";
 
     $files = [
@@ -227,9 +273,13 @@ function rt_step4_openai_gemini_run(
     if ($tc < 200 || $tc >= 300 || empty($tr['sha'])) {
         return ['state' => 'pack', 'why' => "ساختِ tree گامِ ۴ شکست خورد (HTTP {$tc})"];
     }
-    $msg = "pool-archiver: فازِ الفِ گامِ ۴ (ممیزی و بازخوردِ {$key}) با {$execLabel}\n\n"
-        . "Employee-Type: codex\n"
-        . "Writer: pool-archiver · codex-api\n";
+    $msg = $usedGeminiFallback
+        ? ("pool-archiver: فازِ الفِ گامِ ۴ (ممیزی و بازخوردِ {$key}) با پشتیبانِ جمنای (پس از HTTP {$oc} کدکس)\n\n"
+            . "Employee-Type: gemini\n"
+            . "Writer: pool-archiver · gemini-cli\n")
+        : ("pool-archiver: فازِ الفِ گامِ ۴ (ممیزی و بازخوردِ {$key}) با {$execLabel}\n\n"
+            . "Employee-Type: codex\n"
+            . "Writer: pool-archiver · codex-api\n");
     [$nc, $ncm] = $gh('POST', "/repos/{$repo}/git/commits", ['message' => $msg, 'tree' => (string) $tr['sha'], 'parents' => [$headSha]]);
     if ($nc < 200 || $nc >= 300 || empty($ncm['sha'])) {
         return ['state' => 'pack', 'why' => "ساختِ کامیتِ گامِ ۴ شکست خورد (HTTP {$nc})"];
@@ -240,12 +290,13 @@ function rt_step4_openai_gemini_run(
     }
     return [
         'state' => 'fired',
-        'via' => "{$alias} ({$execLabel})",
+        'via' => ($usedGeminiFallback ? $hAlias : $alias) . " ({$execLabel})",
         'fired_at' => time(),
-        'session' => (string) ($oj['id'] ?? ''),
+        'session' => $sessionId,
         'branch' => $branch,
-        'helper_ok' => $helperStatus === 'ok',
+        'helper_ok' => $usedGeminiFallback ? true : ($helperStatus === 'ok'),
         'idea_keep_drive' => $ideaKeepDrive,
         'chat_query' => $chatQuery,
+        'fallback_from' => $usedGeminiFallback ? $alias : '',
     ];
 }

@@ -104,10 +104,33 @@ $committedPaths = [];
 $r3 = rt_step4_openai_gemini_run('b9801', 'step4-b9801-3', 'acct-codex-trainer', $acct, $sec, $tmpVar, $oaiOk, fn() => [429, '{}'], $ghMock, $helperCfg);
 s4_assert($r3['state'] === 'fired' && $r3['helper_ok'] === false && str_contains($r3['via'], '(codex)'), 'Gemini 429 gracefully falls back to Codex solo');
 
-// 6. Codex 429 -> strict cooldown pack, zero commits
+// 6. Codex 429 with Gemini helper configured -> symmetric fallback to Gemini JSON manager
 $committedPaths = [];
-$r4 = rt_step4_openai_gemini_run('b9801', 'step4-b9801-4', 'acct-codex-trainer', $acct, $sec, $tmpVar, fn() => [429, '{}'], $gemOk, $ghMock, $helperCfg);
-s4_assert($r4['state'] === 'pack' && ($r4['code'] ?? 0) === 429 && $committedPaths === [], 'Codex 429 halts with cooldown and zero commits');
+$createdRef = '';
+$gemJsonOk = function (string $url, array $hdrs, string $body): array {
+    $j = json_decode($body, true);
+    $isJsonMgr = (($j['generationConfig']['responseMimeType'] ?? '') === 'application/json');
+    $txt = $isJsonMgr
+        ? json_encode([
+            'slipped_node' => 'none',
+            'summary' => 'ممیزیِ گامِ ۴ با پشتیبانِ جمنای',
+            'recommendations' => ['بازبینیِ قفل'],
+            'activation_pending' => [],
+            'effectiveness_report_md' => "# گزارشِ اثربخشیِ ۴.۷\nچه عوض شد: بررسی شد. چه هنوز ممکن نیست: تاییدِ مالک.",
+        ], JSON_UNESCAPED_UNICODE)
+        : 'پیش‌نویسِ جمنای برای گامِ ۴';
+    return [200, json_encode([
+        'candidates' => [['content' => ['parts' => [['text' => $txt]]]]],
+        'usageMetadata' => ['promptTokenCount' => 120, 'candidatesTokenCount' => 80],
+    ], JSON_UNESCAPED_UNICODE)];
+};
+$r4 = rt_step4_openai_gemini_run('b9801', 'step4-b9801-4', 'acct-codex-trainer', $acct, $sec, $tmpVar, fn() => [429, '{}'], $gemJsonOk, $ghMock, $helperCfg);
+s4_assert($r4['state'] === 'fired' && str_contains($r4['via'], 'gemini-fallback') && str_starts_with($r4['branch'], 'gemini/step4-b9801-'), 'Codex 429 symmetrically falls back to Gemini manager in Step 4');
+
+// 6b. Codex 429 without Gemini helper -> strict cooldown pack, zero commits
+$committedPaths = [];
+$r4Solo = rt_step4_openai_gemini_run('b9801', 'step4-b9801-4b', 'acct-codex-trainer', $acct, $sec, $tmpVar, fn() => [429, '{}'], $gemOk, $ghMock, null);
+s4_assert($r4Solo['state'] === 'pack' && ($r4Solo['code'] ?? 0) === 429 && $committedPaths === [], 'Codex 429 without Gemini helper halts with cooldown and zero commits');
 
 @unlink($tmpVar . '/ai-token-usage.jsonl');
 @rmdir($tmpVar);

@@ -90,10 +90,29 @@ $committedPaths = [];
 $r2 = rt_step3_openai_gemini_run('b9701', 'step3-b9701-2', 'acct-codex-trainer', $acct, $sec, $tmpVar, $oaiOk, fn() => [429, '{}'], $ghMock, $gemSec);
 s3_assert($r2['state'] === 'fired' && $r2['helper_ok'] === false && str_contains($r2['via'], '(codex)'), 'Gemini 429 gracefully falls back to Codex-only');
 
-// 4. Codex 429 -> strict cooldown pack, zero commits
+// 4. Codex 429 with Gemini helper configured -> symmetric fallback to Gemini manager with google_search
 $committedPaths = [];
-$r3 = rt_step3_openai_gemini_run('b9701', 'step3-b9701-3', 'acct-codex-trainer', $acct, $sec, $tmpVar, fn() => [429, '{}'], $gemOk, $ghMock, $gemSec);
-s3_assert($r3['state'] === 'pack' && ($r3['code'] ?? 0) === 429 && $committedPaths === [], 'Codex 429 halts with cooldown and zero commits');
+$createdRef = '';
+$seenGoogleSearch = false;
+$gemMgrOk = function (string $url, array $hdrs, string $body) use (&$seenGoogleSearch, $sampleReport): array {
+    $j = json_decode($body, true);
+    foreach (($j['tools'] ?? []) as $t) {
+        if (array_key_exists('google_search', $t)) $seenGoogleSearch = true;
+    }
+    return [200, json_encode([
+        'candidates' => [['content' => ['parts' => [['text' => $sampleReport]]]]],
+        'usageMetadata' => ['promptTokenCount' => 150, 'candidatesTokenCount' => 120],
+    ], JSON_UNESCAPED_UNICODE)];
+};
+$r3 = rt_step3_openai_gemini_run('b9701', 'step3-b9701-3', 'acct-codex-trainer', $acct, $sec, $tmpVar, fn() => [429, '{}'], $gemMgrOk, $ghMock, $gemSec);
+s3_assert($r3['state'] === 'fired' && $seenGoogleSearch === true && str_contains($r3['via'], 'gemini-fallback'), 'Codex 429 symmetrically falls back to Gemini manager with google_search');
+s3_assert(str_starts_with($createdRef, 'refs/heads/gemini/step3-b9701-'), 'Gemini fallback pushes to gemini/step3-<key>-* branch');
+s3_assert($committedPaths === ['Memory-Workflow/intake-pool/reports/b9701.md', 'Memory-Workflow/intake-pool/after-requests/b9701.json'], 'Gemini fallback touches ONLY allowed Step-3 files');
+
+// 4b. Codex 429 with NO helper (solo) -> strict cooldown pack, zero commits
+$committedPaths = [];
+$r3Solo = rt_step3_openai_gemini_run('b9701', 'step3-b9701-3b', 'acct-codex-trainer', $acct, $sec, $tmpVar, fn() => [429, '{}'], $gemOk, $ghMock, null, null);
+s3_assert($r3Solo['state'] === 'pack' && ($r3Solo['code'] ?? 0) === 429 && $committedPaths === [], 'Codex 429 without Gemini helper halts with cooldown and zero commits');
 
 // 5. No helper configured (helperCfg = null, gemSecOverride = null) -> single-executor codex, zero Gemini calls
 $committedPaths = [];

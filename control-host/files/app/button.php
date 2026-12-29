@@ -352,13 +352,30 @@ function btn_tick(): void {
     // ⛔ «نشد»ی که بسته‌اش بعداً (با ترمیم یا شلیکِ دستی) گامِ ۳ را تمام کرد و به کانال رسید، «رسید» می‌شود؛ وگرنه کارتِ قرمز
     //    دروغ می‌گوید (b8879). ⛔ ولی فقط با شاهدِ گامِ ۳ — پیوندِ کانال به‌تنهایی را تحویلِ شبانه هم می‌سازد (b8875).
     if (($s['stage'] ?? '') === 'failed' && ($s['key'] ?? '') !== '' && time() - (int) ($s['done_at'] ?? 0) < 24 * 3600) {
-        $link = btn_step3_proven((string) $s['key']) ? btn_archive_link((string) $s['key']) : '';
-        if ($link !== '') btn_update(function (array $x) use ($s, $link) {
-            if (($x['id'] ?? '') !== ($s['id'] ?? '') || ($x['stage'] ?? '') !== 'failed') return null;
-            $x['stage'] = 'delivered'; $x['link'] = $link; $x['done_at'] = time(); unset($x['error'], $x['failed_stage']);
-            $x['history'][] = ['stage' => 'delivered', 'at' => time(), 'note' => 'پس از ترمیم به کانال رسید'];
-            return $x;
-        });
+        $fkey = (string) $s['key'];
+        if (btn_step3_proven($fkey)) {
+            $link = btn_archive_link($fkey);
+            if ($link !== '') {
+                btn_update(function (array $x) use ($s, $link) {
+                    if (($x['id'] ?? '') !== ($s['id'] ?? '') || ($x['stage'] ?? '') !== 'failed') return null;
+                    $x['stage'] = 'delivered'; $x['link'] = $link; $x['done_at'] = time(); unset($x['error'], $x['failed_stage']);
+                    $x['history'][] = ['stage' => 'delivered', 'at' => time(), 'note' => 'پس از ترمیم به کانال رسید'];
+                    return $x;
+                });
+            } else {
+                $nowRec = time();
+                $n = btn_update(function (array $x) use ($s, $nowRec) {
+                    if (($x['id'] ?? '') !== ($s['id'] ?? '') || ($x['stage'] ?? '') !== 'failed') return null;
+                    $x['stage'] = 'delivering'; $x['stage_at'] = $nowRec; unset($x['error'], $x['failed_stage'], $x['done_at']);
+                    $x['history'][] = ['stage' => 'delivering', 'at' => $nowRec, 'note' => 'گزارشِ گامِ ۳ روی main نشست؛ ارسال به صفِ تحویلِ تلگرام'];
+                    return $x;
+                });
+                if (($n['stage'] ?? '') === 'delivering') {
+                    btn_enqueue_req('deliver-req', $fkey, ['key' => $fkey, 'at' => $nowRec]);
+                    ctl_log("button host-bridge recovered failed {$fkey} -> deliver-req queued");
+                }
+            }
+        }
         return;
     }
     if (!btn_active($s)) return;
@@ -368,16 +385,7 @@ function btn_tick(): void {
                             && (int) ($x['retries'] ?? 0) === (int) ($s['retries'] ?? 0);
     if ($now - (int) ($s['pressed_at'] ?? $now) > 60 * BTN_TOTAL_MIN) { btn_fail($s, 'زمانِ کلِ این بسته گذشت', $stage); return; }
     if ($stage === 'step2' && $key !== '' && btn_watch_enrich($s, $same)) return;
-    // هاستِ روتین شلیک را رد کرد (مسلح نیست، کشورِ نامعتبر، کلیدِ ناسالم) یا شلیک کرد ولی گزارشِ step3 ِ رانر نرسید
-    if ($key !== '' && in_array($stage, ['step2', 'step3'], true)) {
-        $fs = (ctl_json_read('fire-state.json', []) ?: [])[$key] ?? null;
-        if (is_array($fs) && (int) ($fs['at'] ?? 0) >= $since) {
-            if (($fs['state'] ?? '') === 'failed') { btn_fail($s, 'هاستِ روتین گامِ ۳ را شلیک نکرد: ' . (string) ($fs['error'] ?? ''), 'step3'); return; }
-            if (($fs['state'] ?? '') === 'fired' && $stage === 'step2') {
-                btn_update(fn(array $x) => $same($x) ? btn_set($x, 'step3', ['note' => 'سشنِ گامِ ۳ ساخته شد']) : null); return;
-            }
-        }
-    }
+    // اگر گزارشِ step3-done همین الان روی main یا شاخهٔ مجری هست، مستقیم به تحویل برو (پیش از بررسیِ خطای fire-state).
     if ($stage === 'step3' && $key !== '') {
         $rep = gh_raw("Memory-Workflow/intake-pool/reports/$key.md");
         if ($rep === null) $rep = btn_land_step3_branch($key, $since);
@@ -392,6 +400,18 @@ function btn_tick(): void {
         if ($rep !== null && preg_match('/^status:\s*(blocked-step2|nothing-to-do)\b/m', $rep, $m)) {
             btn_fail($s, $m[1] === 'blocked-step2' ? 'گامِ ۳ ایستاد: گامِ ۲ ناقص بود' : 'گامِ ۳ چیزی برای انجام پیدا نکرد', 'step3'); return;
         }
+    }
+    // هاستِ روتین شلیک را رد کرد (مسلح نیست، کشورِ نامعتبر، کلیدِ ناسالم) یا شلیک کرد ولی گزارشِ step3 ِ رانر نرسید
+    if ($key !== '' && in_array($stage, ['step2', 'step3'], true)) {
+        $fs = (ctl_json_read('fire-state.json', []) ?: [])[$key] ?? null;
+        if (is_array($fs) && (int) ($fs['at'] ?? 0) >= $since) {
+            if (($fs['state'] ?? '') === 'failed') { btn_fail($s, 'هاستِ روتین گامِ ۳ را شلیک نکرد: ' . (string) ($fs['error'] ?? ''), 'step3'); return; }
+            if (($fs['state'] ?? '') === 'fired' && $stage === 'step2') {
+                btn_update(fn(array $x) => $same($x) ? btn_set($x, 'step3', ['note' => 'سشنِ گامِ ۳ ساخته شد']) : null); return;
+            }
+        }
+    }
+    if ($stage === 'step3' && $key !== '') {
         // فقط نشانهٔ واقعیِ شکست (فایلِ failed ِ دیسپچر پس از درخواست) تلاشِ دوباره می‌گیرد؛ دیرکردِ تنها هرگز دو سشنِ هم‌زمان نمی‌سازد
         [$c, $ls] = gh('GET', '/repos/' . CTL_REPO . '/contents/Memory-Workflow/routine-host/runs?ref=' . CTL_BRANCH);
         $failed = false; $mark = btn_tehran_stamp($since); $fname = '';
