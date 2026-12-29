@@ -162,7 +162,7 @@ function btn_tick(): void {
                 $n = btn_update(function (array $x) use ($same, $now, $key) {
                     if (!$same($x)) return null;
                     $dir = ctl_var('fire-req'); if (!is_dir($dir)) mkdir($dir, 0700, true);
-                    file_put_contents($dir . '/' . $now . '-' . $key . '.json', json_encode(['key' => $key, 'at' => $now, 'device' => 'button-watch']), LOCK_EX);
+                    file_put_contents($dir . '/' . $now . '-' . $key . '.json', json_encode(['key' => $key, 'at' => $now, 'device' => 'button-watch', 'process' => 'trainer.one_button_to_step3']), LOCK_EX);
                     $x['retries'] = (int) ($x['retries'] ?? 0) + 1;
                     $x = btn_set($x, 'step3', ['note' => 'سشنِ گامِ ۳ ناتمام یا نیمه‌کاره ماند؛ شلیکِ بعدی فقط گامِ ۳']);
                     $x['stage_at'] = $now;

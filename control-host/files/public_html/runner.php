@@ -52,8 +52,8 @@ if ($op === 'step3') {
     }
     $dir = ctl_var('fire-req');
     if (!is_dir($dir)) mkdir($dir, 0700, true);
-    file_put_contents($dir . '/' . time() . '-' . $key . '.json', json_encode(['key' => $key, 'at' => time(), 'device' => 'runner:' . $run]), LOCK_EX);
-    ctl_log("runner step3 request $key <- $run");
+    file_put_contents($dir . '/' . time() . '-' . $key . '.json', json_encode(['key' => $key, 'at' => time(), 'device' => 'runner:' . $run, 'process' => 'trainer.one_button_to_step3']), LOCK_EX);
+    ctl_log("runner step3 request $key <- $run (trainer.one_button_to_step3)");
     rout(200, ['ok' => true, 'key' => $key, 'note' => 'routine.hohedoc.ir fires it within 5 minutes']);
 }
 if ($op === 'enrich') {

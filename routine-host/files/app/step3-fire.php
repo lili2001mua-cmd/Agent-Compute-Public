@@ -62,9 +62,13 @@ function r_step3_fire(): void {
     $job = null; foreach ($jobs as $j) if (($j['id'] ?? '') === 'step3-bundle') $job = $j;
     if (!$job) { f_state($base + ['state' => 'failed', 'error' => 'step3-bundle missing from jobs.json']); return; }
     $runbook = f_step3_runbook();
+    $procKey = (string) ($q['process'] ?? '');
+    if (!in_array($procKey, ['trainer.step3_mapping', 'trainer.one_button_to_step3'], true)) {
+        $procKey = 'trainer.step3_mapping';
+    }
     if (is_file(__DIR__ . '/ai-dispatch.php')) {
         require_once __DIR__ . '/ai-dispatch.php';
-        $aiRes = rt_ai_fire_process('trainer.step3_mapping', 'step3-bundle', $runId, [
+        $aiRes = rt_ai_fire_process($procKey, 'step3-bundle', $runId, [
             'key' => $key,
             'runbook' => $runbook,
             'instruction' => "مخزن Agent-Project-Backup را از main تازه کن و رانبوک {$runbook} را برای کلید {$key} اجرا کن.",

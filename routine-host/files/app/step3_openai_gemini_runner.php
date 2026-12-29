@@ -132,7 +132,8 @@ function rt_step3_openai_gemini_run(
     ?callable $gemFn = null,
     ?callable $ghFn = null,
     ?array $gemSecOverride = null,
-    ?array $helperCfg = null
+    ?array $helperCfg = null,
+    string $processKey = 'trainer.step3_mapping'
 ): array {
     if (!preg_match('/^b[0-9]{1,8}$/', $key)) {
         return ['state' => 'pack', 'why' => "کلیدِ بسته نامعتبر است: {$key}"];
@@ -239,7 +240,7 @@ function rt_step3_openai_gemini_run(
     }
 
     if (function_exists('rt_ai_record_usage')) {
-        rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? 'codex'), $model, 'trainer.step3_mapping', $respBody);
+        rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? 'codex'), $model, $processKey, $respBody);
     }
     $respJson = json_decode($respBody, true);
     $respId = is_array($respJson) ? (string) ($respJson['id'] ?? '') : '';
