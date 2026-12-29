@@ -249,6 +249,27 @@ function ai_handle_account_test(array $in): array {
             elseif ($hc === 429) { $ok = false; $note = 'سقفِ مصرفِ OpenAI API پر است (HTTP 429)'; }
             else { $ok = false; $note = $hc > 0 ? ('پاسخِ OpenAI: HTTP ' . $hc) : 'اتصال به api.openai.com برقرار نشد'; }
         }
+    } elseif ($mode === 'api_key' && (string) ($acct['provider'] ?? '') === 'gemini' && (empty($sec['url']) || str_contains((string) $sec['url'], 'googleapis.com'))) {
+        // Non-destructive live validation against Gemini /v1beta/models via x-goog-api-key header (zero token cost)
+        $t = (string) ($sec['token'] ?? '');
+        if (strlen($t) < 20) {
+            $ok = false;
+            $note = 'کلیدِ Gemini API ناقص یا کوتاه است';
+        } else {
+            $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1');
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 12,
+                CURLOPT_HTTPHEADER => ['x-goog-api-key: ' . $t, 'User-Agent: control-hohedoc-test'],
+            ]);
+            curl_exec($ch);
+            $hc = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($hc === 200) { $ok = true; $note = 'کلیدِ Gemini API معتبر و وصل است (HTTP 200)'; }
+            elseif ($hc === 400 || $hc === 401 || $hc === 403) { $ok = false; $note = 'کلیدِ Gemini API نامعتبر یا محدود است (HTTP ' . $hc . ')'; }
+            elseif ($hc === 429) { $ok = false; $note = 'سقفِ مصرفِ Gemini API پر است (HTTP 429)'; }
+            else { $ok = false; $note = $hc > 0 ? ('پاسخِ Gemini: HTTP ' . $hc) : 'اتصال به generativelanguage.googleapis.com برقرار نشد'; }
+        }
     } else {
         // webhook or api_key: lightweight HEAD/GET connectivity check to the endpoint host (never leaks token)
         $u = (string) ($sec['url'] ?? '');

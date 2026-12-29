@@ -255,6 +255,12 @@ function rt_ai_dispatch_openai_api(string $processKey, string $jobId, string $ru
             return rt_nightly_openai_run($runId, $alias, $acct, $sec, (string) ($basePayload['done_path'] ?? ''), $cvar);
         }
     }
+    if ($httpFn === null && ($processKey === 'trainer.step3_mapping' || $processKey === 'trainer.one_button_to_step3' || $jobId === 'step3-bundle') && is_file(__DIR__ . '/step3_openai_gemini_runner.php')) {
+        require_once __DIR__ . '/step3_openai_gemini_runner.php';
+        if (function_exists('rt_step3_openai_gemini_run')) {
+            return rt_step3_openai_gemini_run((string) ($basePayload['key'] ?? ''), $runId, $alias, $acct, $sec, $cvar);
+        }
+    }
     $token = trim((string) ($sec['token'] ?? ''));
     if ($token === '') {
         return ['state' => 'pack', 'why' => "کلیدِ OpenAI API برای {$alias} در گاوصندوقِ هاست نیست"];
