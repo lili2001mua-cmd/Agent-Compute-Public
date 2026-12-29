@@ -397,6 +397,12 @@ function board_build(): array {
 
     $by = [];
     foreach ($L as $e) $by[$e['key']][] = $e;
+    // بسته‌هایی که گزارشِ step3-done آن‌ها (مثلاً از routine-host) روی main نشسته ولی هنوز ردیفِ ledger ندارند هم در تبِ «گامِ ۳» دیده شوند
+    foreach ($heads as $hk => $hm) {
+        if (!isset($by[$hk]) && preg_match('/^b[0-9]{1,8}$/', (string) $hk) && ($hm['status'] ?? '') === 'step3-done') {
+            $by[$hk] = [];
+        }
+    }
     $topics = board_topics(array_values(array_unique(array_merge(array_keys($by), array_keys((array) board_read('extra.json', ['b8034' => 1]))))), $nidx, $plainMap, $pool);
     $about = function (string $k) use ($topics, $tax): array {
         $t = $topics[$k] ?? [];
@@ -498,7 +504,7 @@ function board_build(): array {
                   'prompt' => $kind === 'nightly' ? 'گامِ ۳ · ' . $k . ' · ' . mb_substr($title, 0, 60) : null,
                   'closed_utc' => $closedAt, 'closed_j' => $closedAt ? ctl_jalali(strtotime($closedAt)) : '',
                   'step36_result' => $step36res, 'step4_result' => $step4res,
-                  'date' => min(array_map(fn($e) => (string) ($e['date'] ?? ''), $es)), 'rows' => count($es),
+                  'date' => min(array_map(fn($e) => (string) ($e['date'] ?? ''), $es) ?: ['']), 'rows' => count($es),
                   // بذرِ «زمانِ ورود به مرحله» برای بسته‌ای که تابلو بارِ اول می‌بیند (۱۴۰۵-۰۸-۲۱): بستن ⇐ closed_utc ؛ ۳٫۶ ⇐ آخرین کاوشگر؛
                   // بقیه ⇐ اولین کامیتِ ردیفِ دفترِ گامِ ۳
                   '_seed' => $isclosed ? (strtotime($closedAt) ?: 0) : ($pr ? max(array_map(fn($x) => (int) ($x['t'] ?? 0), $prE)) : (strtotime((string) ($first[0]['at'] ?? '')) ?: 0))]
