@@ -7,7 +7,7 @@ return [
     'calibrate' => ['role' => 'read',  'args' => ['minutes' => 'int:1:25', 'mode' => 'enum:idle,cpu'], 'retry' => false],
     'bigfile'   => ['role' => 'read',  'args' => ['mb' => 'int:1:400'], 'retry' => false],
     // phase 2 — login (never retried: a resent code or a replayed password must never happen behind the user's back)
-    'login_start'    => ['role' => 'admin', 'args' => [], 'retry' => false, 'tg' => true],
+    'login_start'    => ['role' => 'admin', 'args' => ['reset' => 'enum:0,1'], 'retry' => false, 'tg' => true],
     'login_code'     => ['role' => 'admin', 'args' => ['code' => 'str:[0-9]{5,6}'], 'retry' => false, 'tg' => true],
     'login_password' => ['role' => 'admin', 'args' => ['password' => 'str:.{1,256}'], 'retry' => false, 'tg' => true],
     'login_state'    => ['role' => 'read',  'args' => [], 'retry' => true],

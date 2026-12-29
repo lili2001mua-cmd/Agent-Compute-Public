@@ -126,7 +126,16 @@ function tg_login_finish($api): array {
 
 /** Step 1: ask Telegram to send the login code to the phone in TG_CREDS. Always starts from an empty login dir. */
 function job_login_start(array $a, callable $hb): array {
-    if (is_dir(tg_session_dir())) throw new RuntimeException('a session already exists on this host');
+    if (is_dir(tg_session_dir())) {
+        if (($a['reset'] ?? '0') === '1') {
+            $bak = tg_var('session-dead-' . gmdate('YmdHis'));
+            if (!@rename(tg_session_dir(), $bak)) tg_rm_r(tg_session_dir());
+            @unlink(tg_var('session-auth.json'));
+            tg_log('login', 'archived dead session before re-login');
+        } else {
+            throw new RuntimeException('a session already exists on this host');
+        }
+    }
     $phone = (string) (tg_creds()['TG_PHONE'] ?? '');
     if (!preg_match('/^\+?[0-9]{8,15}$/', $phone)) throw new RuntimeException('TG_CREDS lacks a valid TG_PHONE');
     tg_rm_r(tg_login_dir());
