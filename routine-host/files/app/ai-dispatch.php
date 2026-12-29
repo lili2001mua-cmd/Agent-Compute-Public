@@ -205,6 +205,11 @@ function rt_ai_fire_process(string $processKey, string $jobId, string $runId, ar
         : "مخزن Agent-Project-Backup را از شاخهٔ main تازه کن و کارِ {$processKey} ({$jobId} · {$runId}) را طبقِ رانبوکِ مربوط اجرا کن." . $doneSuffix;
     $basePayload = ['repo' => R_PRIVATE_REPO, 'branch' => 'main', 'process' => $processKey, 'job' => $jobId, 'run_id' => $runId, 'instruction' => (string) ($extra['instruction'] ?? $defaultInstruction)] + $extra;
 
+    $provider = strtolower(trim((string) ($acct['provider'] ?? '')));
+    if ($mode === 'api_key' && in_array($provider, ['codex', 'chatgpt'], true) && (empty($sec['url']) || str_contains((string) $sec['url'], 'api.openai.com'))) {
+        return rt_ai_dispatch_openai_api($processKey, $jobId, $runId, $alias, $acct, is_array($sec) ? $sec : [], $basePayload, $cvar);
+    }
+
     if ($mode === 'webhook' || $mode === 'api_key') {
         if (!is_array($sec) || empty($sec['url'])) {
             return ['state' => 'pack', 'why' => "نشانیِ {$alias} در گاوصندوقِ هاست نیست"];
@@ -219,7 +224,7 @@ function rt_ai_fire_process(string $processKey, string $jobId, string $runId, ar
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
         if ($code >= 200 && $code < 300) {
-            rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? ''), (string) ($acct['model'] ?? ''), $processKey, $respBody);
+            rt_ai_record_usage($cvar, $alias, $provider, (string) ($acct['model'] ?? ''), $processKey, $respBody);
             return ['state' => 'fired', 'via' => $alias, 'fired_at' => time(), 'session' => ''];
         }
         if (rt_ai_is_rate_limited($code)) return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} (429)", 'code' => 429, 'retry' => 3600];
@@ -231,6 +236,65 @@ function rt_ai_fire_process(string $processKey, string $jobId, string $runId, ar
     }
 
     return ['state' => 'pack', 'why' => "روشِ ناشناخته برای {$alias}"];
+}
+
+/** Resolve a valid OpenAI API model slug from accounts-catalog model field (fallback: gpt-4.1). */
+function rt_ai_openai_model(string $rawModel): string {
+    $m = trim($rawModel);
+    if ($m !== '' && preg_match('/^(?:gpt-[a-z0-9._-]+|o[1-9][a-z0-9._-]*|codex-[a-z0-9._-]+)$/i', $m)) {
+        return $m;
+    }
+    return 'gpt-4.1';
+}
+
+/** Dispatch a holding routine directly to OpenAI Responses API using the vault-stored API key (host-scheduled). */
+function rt_ai_dispatch_openai_api(string $processKey, string $jobId, string $runId, string $alias, array $acct, array $sec, array $basePayload, string $cvar, ?callable $httpFn = null): array {
+    $token = trim((string) ($sec['token'] ?? ''));
+    if ($token === '') {
+        return ['state' => 'pack', 'why' => "کلیدِ OpenAI API برای {$alias} در گاوصندوقِ هاست نیست"];
+    }
+    $url = trim((string) ($sec['url'] ?? ''));
+    if ($url === '') $url = 'https://api.openai.com/v1/responses';
+    $model = rt_ai_openai_model((string) ($acct['model'] ?? ''));
+    $reqBody = (string) json_encode([
+        'model' => $model,
+        'instructions' => 'تو مجریِ رسمیِ روتینِ هلدینگ هستی. دستورِ دریافت‌شده از هاستِ routine.hohedoc.ir را دقیق اجرا کن و نتیجه را کوتاه و ساختاریافته گزارش بده.',
+        'input' => (string) ($basePayload['instruction'] ?? '') . "\n\n" . json_encode($basePayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $hdrs = [
+        'Content-Type: application/json',
+        'Authorization: Bearer ' . $token,
+        'User-Agent: routine-hohedoc',
+    ];
+    if ($httpFn !== null) {
+        [$code, $respBody] = $httpFn($url, $hdrs, $reqBody);
+        $code = (int) $code;
+    } else {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 45,
+            CURLOPT_POST => true,
+            CURLOPT_HTTPHEADER => $hdrs,
+            CURLOPT_POSTFIELDS => $reqBody,
+        ]);
+        $respBody = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+    }
+    if ($code >= 200 && $code < 300) {
+        rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? 'codex'), $model, $processKey, $respBody);
+        $j = is_string($respBody) ? @json_decode($respBody, true) : null;
+        $respId = is_array($j) ? (string) ($j['id'] ?? '') : '';
+        return ['state' => 'fired', 'via' => $alias . ' (openai_api)', 'fired_at' => time(), 'session' => $respId];
+    }
+    if (rt_ai_is_rate_limited($code)) {
+        return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} (429)", 'code' => 429, 'retry' => 3600];
+    }
+    if ($code === 401 || $code === 403) {
+        return ['state' => 'pack', 'why' => "کلیدِ OpenAI API برای {$alias} رد شد (HTTP {$code})"];
+    }
+    return ['state' => 'pack', 'why' => "پاسخِ خطا از OpenAI API برای {$alias} (HTTP {$code})"];
 }
 
 /** Send a wake webhook POST with one retry on transient network/5xx errors. */

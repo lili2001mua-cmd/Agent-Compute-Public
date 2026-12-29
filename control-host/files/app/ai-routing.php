@@ -228,6 +228,27 @@ function ai_handle_account_test(array $in): array {
         $t = (string) ($sec['token'] ?? '');
         $ok = preg_match('#^https://api\.anthropic\.com/#', $u) === 1 && strlen($t) >= 20;
         $note = $ok ? 'ساختارِ کلید و نشانیِ روتین معتبر است (بی شلیکِ اضافی)' : 'نشانی یا توکنِ روتین ناقص است';
+    } elseif ($mode === 'api_key' && in_array((string) ($acct['provider'] ?? ''), ['codex', 'chatgpt'], true) && (empty($sec['url']) || str_contains((string) $sec['url'], 'api.openai.com'))) {
+        // Non-destructive live validation against OpenAI /v1/models (zero token cost, never leaks key)
+        $t = (string) ($sec['token'] ?? '');
+        if (strlen($t) < 20) {
+            $ok = false;
+            $note = 'کلیدِ OpenAI API ناقص یا کوتاه است';
+        } else {
+            $ch = curl_init('https://api.openai.com/v1/models');
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 12,
+                CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $t, 'User-Agent: control-hohedoc-test'],
+            ]);
+            curl_exec($ch);
+            $hc = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($hc === 200) { $ok = true; $note = 'کلیدِ OpenAI API معتبر و وصل است (HTTP 200)'; }
+            elseif ($hc === 401) { $ok = false; $note = 'کلیدِ OpenAI API نامعتبر یا منقضی است (HTTP 401)'; }
+            elseif ($hc === 429) { $ok = false; $note = 'سقفِ مصرفِ OpenAI API پر است (HTTP 429)'; }
+            else { $ok = false; $note = $hc > 0 ? ('پاسخِ OpenAI: HTTP ' . $hc) : 'اتصال به api.openai.com برقرار نشد'; }
+        }
     } else {
         // webhook or api_key: lightweight HEAD/GET connectivity check to the endpoint host (never leaks token)
         $u = (string) ($sec['url'] ?? '');
