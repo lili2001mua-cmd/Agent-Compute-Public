@@ -294,7 +294,11 @@ function gws_push_bundle_safe(
                 continue;
             }
             $msg = implode("\n", $outP);
-            if (stripos($msg, 'non-fast-forward') !== false || stripos($msg, 'fetch first') !== false || stripos($msg, 'rejected') !== false) {
+            $isPermOrWorkflow = (stripos($msg, 'workflow') !== false && stripos($msg, 'scope') !== false)
+                || stripos($msg, 'refusing to allow') !== false
+                || stripos($msg, 'permission') !== false
+                || stripos($msg, 'denied') !== false;
+            if (!$isPermOrWorkflow && (stripos($msg, 'non-fast-forward') !== false || stripos($msg, 'fetch first') !== false || stripos($msg, 'rejected') !== false)) {
                 // Quarantine divergent tip without overwriting the standby branch
                 $qBranch = 'quarantine/' . preg_replace('/[^A-Za-z0-9._\/-]/', '_', $branch) . '-' . $dateTag;
                 $qRef = 'refs/heads/' . $qBranch;
@@ -357,11 +361,26 @@ function dh_github_warm_standby(bool $force = false, ?array $deps = null): array
         $standbyOwner = (string) $cfg['owner'];
         gws_assert_distinct_owner($standbyOwner, $primaryOwner);
 
+        $pushFn = $deps['push_fn'] ?? null;
+        $gitBin = array_key_exists('git_bin', $deps ?? []) ? (string) $deps['git_bin'] : ghm_find_git();
+        if ($pushFn === null && $gitBin === '') {
+            if (empty($deps['no_state'])) {
+                dh_state_set('github_warm_standby', null);
+                dh_state_set('github_warm_standby_error', null);
+            }
+            return ['ok' => true, 'skipped_reason' => 'git_cli_unavailable_delegated'];
+        }
+
         $probeFile = $deps['probe_file'] ?? dh_var('github-warm-standby-probe.json');
         if (!$force) {
             $probe = @json_decode((string) @file_get_contents($probeFile), true);
-            if (is_array($probe) && ($now - (int) ($probe['at'] ?? 0)) < GWS_PROBE_MIN_SEC) {
-                return ['ok' => true, 'skipped_reason' => 'probe_cooldown'];
+            if (is_array($probe)) {
+                if (($now - (int) ($probe['at'] ?? 0)) < GWS_PROBE_MIN_SEC) {
+                    return ['ok' => true, 'skipped_reason' => 'probe_cooldown'];
+                }
+                if (!empty($probe['failed_at']) && ($now - (int) $probe['failed_at']) < 3600) {
+                    return ['ok' => true, 'skipped_reason' => 'error_backoff'];
+                }
             }
         }
 
@@ -396,7 +415,6 @@ function dh_github_warm_standby(bool $force = false, ?array $deps = null): array
         $listBundlesFn = $deps['list_bundles_fn'] ?? 'ghm_list_drive_bundles';
         $downloadFn = $deps['download_fn'] ?? 'gws_download_drive_bundle';
         $apiFn = $deps['api_fn'] ?? 'gws_gh_api';
-        $pushFn = $deps['push_fn'] ?? null;
         $remoteUrlFn = $deps['remote_url_fn'] ?? fn(string $o, string $r): string => 'https://github.com/' . rawurlencode($o) . '/' . rawurlencode($r) . '.git';
 
         $bundles = $listBundlesFn();
@@ -490,24 +508,34 @@ function dh_github_warm_standby(bool $force = false, ?array $deps = null): array
             $stampFn(['gws_host' => $selfHost, 'gws_done_at' => (string) $now, 'gws_lease_at' => '0', 'gws_owner' => $standbyOwner]);
         } else {
             $stampFn(['gws_host' => $selfHost, 'gws_lease_at' => '0', 'gws_owner' => $standbyOwner]);
+            @file_put_contents($probeFile, json_encode([
+                'at' => $now, 'failed_at' => $now, 'host' => $selfHost, 'primary' => $isPrimaryBridge,
+                'done_at' => $doneAt, 'lease_at' => 0, 'lease_host' => $selfHost,
+            ]));
         }
 
         $summary = [
-            'ok'               => $ok,
-            'enabled'          => true,
-            'utc'              => gmdate('c', $now),
-            'host'             => $selfHost,
-            'standby_takeover' => !$isPrimaryBridge,
-            'standby_owner'    => $standbyOwner,
-            'auth_mode'        => $cfg['auth_mode'],
-            'interval_sec'     => $interval,
-            'min_delay_sec'    => (int) $cfg['min_delay_sec'],
-            'synced'           => $synced,
-            'skipped'          => $skipped,
-            'delayed'          => $delayed,
-            'actions_disabled' => $actionsDisabledCount,
-            'quarantined'      => array_slice($quarantinedAll, 0, 20),
-            'errors'           => array_slice($errors, 0, 10),
+            'ok'                => $ok,
+            'enabled'           => true,
+            'utc'               => gmdate('c', $now),
+            'host'              => $selfHost,
+            'standby_takeover'  => !$isPrimaryBridge,
+            'owner'             => $standbyOwner,
+            'standby_owner'     => $standbyOwner,
+            'auth_mode'         => $cfg['auth_mode'],
+            'interval_sec'      => $interval,
+            'min_delay_sec'     => (int) $cfg['min_delay_sec'],
+            'synced'            => $synced,
+            'skipped'           => $skipped,
+            'delayed'           => $delayed,
+            'repos_synced'      => $synced,
+            'repos_skipped'     => $skipped,
+            'repos_failed'      => count($errors),
+            'repos_quarantined' => count($quarantinedAll),
+            'actions_disabled'  => $actionsDisabledCount,
+            'quarantined'       => array_slice($quarantinedAll, 0, 20),
+            'errors'            => array_slice($errors, 0, 10),
+            'error'             => !empty($errors) ? $errors[0] : '',
         ];
         if (empty($deps['no_state'])) {
             dh_state_set('github_warm_standby', $summary);
