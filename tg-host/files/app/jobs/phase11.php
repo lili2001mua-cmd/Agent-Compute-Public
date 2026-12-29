@@ -238,10 +238,10 @@ function job_button_intake(array $a, callable $hb, string $role = 'read'): array
                 if ($size && tg_usage_bytes() + $size > TG_DISK_CAP_BYTES) throw new RuntimeException('DISK_CAP');
                 if ($i) usleep(random_int(1500000, 3000000));
                 $part = $dir . '/' . $id . '.part';
-                @unlink($part);
+                if (is_file($part)) @unlink($part);
                 $api->downloadToFile($doc ? ['_' => 'messageMediaDocument', 'document' => $doc] : ['_' => 'messageMediaPhoto', 'photo' => $photo], $part);
-                $bytes = (int) filesize($part);
-                if ($bytes <= 0 || ($size && $bytes !== $size)) { @unlink($part); throw new RuntimeException('DOWNLOAD_SHORT ' . $id); }
+                $bytes = is_file($part) ? (int) filesize($part) : 0;
+                if ($bytes <= 0 || ($size && $bytes !== $size)) { if (is_file($part)) @unlink($part); throw new RuntimeException('DOWNLOAD_SHORT ' . $id); }
                 rename($part, $dir . '/' . $id . '.bin');
                 $man['files'][$id] = [
                     'message_id' => (int) $id,
@@ -278,7 +278,7 @@ function job_button_intake(array $a, callable $hb, string $role = 'read'): array
                 $f += ['drive_id' => (string) $up['id'], 'web_view_link' => (string) ($up['webViewLink'] ?? ''), 'skipped_existing' => false];
             }
             unset($f['local']);
-            @unlink($bin);
+            if (is_file($bin)) @unlink($bin);
             if (in_array($f['type'], ['video', 'audio', 'voice'], true) && !empty($f['drive_id'])) {
                 $sh = tg_drive_share_public((string) $f['drive_id']);
                 $sh['rel_path'] = $f['rel_path'];
