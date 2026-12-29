@@ -26,6 +26,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/github_warm_standby.php';
 
 const GWS2_DEFAULT_INTERVAL_SEC  = 86400; // 24 hours (independent from Tier-1's 12h cycle)
+const GWS2_ERROR_BACKOFF_SEC     = 3600;  // 1 hour retry backoff when previous run had failed repos
 const GWS2_FAILOVER_GRACE_SEC    = 7200;  // +2 hours before Bridge 2 takes over
 const GWS2_DEFAULT_MIN_DELAY_SEC = 21600; // 6 hours anti-corruption delay after source pushed_at
 const GWS2_DEFAULT_TIER1_GAP_SEC = 1800;  // 30 min anti-burst gap after Tier-1 run
@@ -372,17 +373,29 @@ function dh_github_warm_standby_tier2(bool $force = false, array $deps = []): ar
             return ['ok' => true, 'skipped' => 'tier1_cooldown', 'wait_s' => $gapSec - ($now - $tier1Ts)];
         }
 
-        // Cadence check (24h default)
+        // Cadence check (24h default; 1h failure retry backoff when previous run had failed repos)
         $cachePath = (string) ($deps['cache_path'] ?? dh_var('github-warm-standby-tier2-synced.json'));
         $cache = @json_decode((string) @file_get_contents($cachePath), true);
         if (!is_array($cache)) $cache = [];
         $pairKey = strtolower($sourceOwner . '->' . $targetOwner);
         if (($cache['pair'] ?? '') !== $pairKey) {
-            $cache = ['pair' => $pairKey, 'last_run_at' => 0, 'repos' => []];
+            $cache = ['pair' => $pairKey, 'last_run_at' => 0, 'last_failed' => 0, 'repos' => []];
         }
+        $prevState = $deps['prev_state'] ?? (!$isTest && function_exists('dh_state') ? (dh_state()['github_warm_standby_tier2'] ?? null) : null);
+        $prevFailed = max(
+            (int) ($cache['last_failed'] ?? 0),
+            is_array($prevState) ? (int) ($prevState['repos_failed'] ?? 0) : 0
+        );
+        $effectiveInterval = $prevFailed > 0
+            ? min((int) $cfg['interval_sec'], GWS2_ERROR_BACKOFF_SEC)
+            : (int) $cfg['interval_sec'];
         $lastRunAt = (int) ($cache['last_run_at'] ?? 0);
-        if (!$force && $lastRunAt > 0 && ($now - $lastRunAt) < (int) $cfg['interval_sec']) {
-            return ['ok' => true, 'skipped' => 'fresh', 'next_in_s' => (int) $cfg['interval_sec'] - ($now - $lastRunAt)];
+        if (!$force && $lastRunAt > 0 && ($now - $lastRunAt) < $effectiveInterval) {
+            return [
+                'ok'        => true,
+                'skipped'   => $prevFailed > 0 ? 'error_backoff' : 'fresh',
+                'next_in_s' => $effectiveInterval - ($now - $lastRunAt),
+            ];
         }
 
         $apiFn = $deps['api_fn'] ?? null;
@@ -466,6 +479,7 @@ function dh_github_warm_standby_tier2(bool $force = false, array $deps = []): ar
         }
 
         $cache['last_run_at'] = $now;
+        $cache['last_failed'] = $failed;
         $cache['repos'] = $repoCache;
         @file_put_contents($cachePath . '.tmp', json_encode($cache, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
         @chmod($cachePath . '.tmp', 0600);

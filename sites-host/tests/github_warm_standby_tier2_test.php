@@ -155,6 +155,51 @@ $qRef = trim((string) shell_exec("git --git-dir=" . escapeshellarg($dstBare) . "
 ok2($dstMainAfter === $srcSha, 'Anti-corruption lock kept Tier-2 main untouched on non-fast-forward');
 ok2(!empty($resDiv['quarantined']) && $qRef !== '', 'Divergent tip quarantined under refs/heads/quarantine/main-20261226');
 
+// 8. Failure retry backoff: failed run defers for 1h, then retries before 24h cadence
+$errCache = $tmp . '/err-cache.json';
+$rFail = dh_github_warm_standby_tier2(false, [
+    'config'        => $cfg,
+    'primary_owner' => 'lili2001mua-cmd',
+    'source'        => ['owner' => 'liliumesorkh-art', 'token' => $srcTok],
+    'target_token'  => $dstTok,
+    'tier1_state'   => ['utc' => gmdate('c', $now - 7200)],
+    'cache_path'    => $errCache,
+    'now'           => $now,
+    'api_fn'        => $fakeApi,
+    'list_fn'       => fn() => [['name' => 'demo-repo', 'pushed_at' => $oldPushed, 'default_branch' => 'main', 'size' => 10]],
+    'mirror_fn'     => fn() => ['ok' => false, 'errors' => ['simulated_failure']],
+]);
+ok2(($rFail['repos_failed'] ?? 0) === 1, 'Simulated failure records repos_failed=1');
+
+$rBackoff = dh_github_warm_standby_tier2(false, [
+    'config'        => $cfg,
+    'primary_owner' => 'lili2001mua-cmd',
+    'source'        => ['owner' => 'liliumesorkh-art', 'token' => $srcTok],
+    'target_token'  => $dstTok,
+    'tier1_state'   => ['utc' => gmdate('c', $now - 7200)],
+    'cache_path'    => $errCache,
+    'now'           => $now + 1800, // 30m later (< 1h)
+    'api_fn'        => $fakeApi,
+    'list_fn'       => fn() => [['name' => 'demo-repo', 'pushed_at' => $oldPushed, 'default_branch' => 'main', 'size' => 10]],
+    'mirror_fn'     => fn() => ['ok' => true],
+]);
+ok2(($rBackoff['skipped'] ?? '') === 'error_backoff', 'Failed run defers within 1h error backoff window');
+
+$rRetry = dh_github_warm_standby_tier2(false, [
+    'config'        => $cfg,
+    'primary_owner' => 'lili2001mua-cmd',
+    'source'        => ['owner' => 'liliumesorkh-art', 'token' => $srcTok],
+    'target_token'  => $dstTok,
+    'tier1_state'   => ['utc' => gmdate('c', $now - 7200)],
+    'cache_path'    => $errCache,
+    'now'           => $now + 3700, // > 1h later, still < 24h
+    'api_fn'        => $fakeApi,
+    'list_fn'       => fn() => [['name' => 'demo-repo', 'pushed_at' => $oldPushed, 'default_branch' => 'main', 'size' => 10]],
+    'mirror_fn'     => fn() => ['ok' => true],
+]);
+ok2(($rRetry['ok'] ?? false) === true && ($rRetry['repos_synced'] ?? 0) === 1 && ($rRetry['repos_failed'] ?? 0) === 0,
+    'Failed run retries after 1h backoff without waiting 24h');
+
 exec('rm -rf ' . escapeshellarg($tmp));
 echo "\nSUMMARY: $pass passed, $fail failed\n";
 exit($fail > 0 ? 1 : 0);
