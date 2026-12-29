@@ -295,7 +295,8 @@ function gws2_mirror_repo_via_bundle(
         }
 
         // 4) Reuse Tier-1's verified additive push (--no-force + quarantine on non-fast-forward)
-        return gws_push_bundle_safe($bundlePath, $targetUrl, $targetToken, $dateTag, $git);
+        $pushNow = preg_match('/^\d{8}$/', $dateTag) ? (strtotime($dateTag . 'T00:00:00Z') ?: null) : null;
+        return gws_push_bundle_safe($bundlePath, $targetUrl, $targetToken, $work, $git, $pushNow);
     } finally {
         ghm_rmdir_rf($work);
     }
@@ -340,6 +341,16 @@ function dh_github_warm_standby_tier2(bool $force = false, array $deps = []): ar
         $sourceOwner = (string) ($src['owner'] ?? '');
         $sourceToken = (string) ($src['token'] ?? '');
         gws2_assert_distinct_owners($targetOwner, $sourceOwner, $primaryOwner);
+
+        $mirrorFnCheck = $deps['mirror_fn'] ?? null;
+        $gitBinCheck = array_key_exists('git_bin', $deps) ? (string) ($deps['git_bin'] ?? '') : ghm_find_git();
+        if ($mirrorFnCheck === null && $gitBinCheck === '') {
+            if (!$isTest) {
+                dh_state_set('github_warm_standby_tier2', null);
+                dh_state_set('github_warm_standby_tier2_error', null);
+            }
+            return ['ok' => true, 'skipped' => 'git_cli_unavailable_delegated'];
+        }
 
         // Dual-bridge active/standby check (unless forced or test)
         $hostName = $deps['host'] ?? (function_exists('dh_bridge_host') ? dh_bridge_host() : 'sites.hohe1.ir');
