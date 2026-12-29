@@ -280,6 +280,13 @@ function rt_ai_dispatch_openai_api(string $processKey, string $jobId, string $ru
             return rt_step3_openai_gemini_run((string) ($basePayload['key'] ?? ''), $runId, $alias, $acct, $sec, $cvar, null, null, null, null, $hCfg);
         }
     }
+    if ($httpFn === null && ($processKey === 'trainer.step4' || $jobId === 'step4-audit') && is_file(__DIR__ . '/step4_openai_gemini_runner.php')) {
+        require_once __DIR__ . '/step4_openai_gemini_runner.php';
+        if (function_exists('rt_step4_openai_gemini_run')) {
+            $hCfg = is_array($basePayload['_helper_cfg'] ?? null) ? $basePayload['_helper_cfg'] : null;
+            return rt_step4_openai_gemini_run((string) ($basePayload['key'] ?? ''), $runId, $alias, $acct, $sec, $cvar, null, null, null, $hCfg);
+        }
+    }
     $token = trim((string) ($sec['token'] ?? ''));
     if ($token === '') {
         return ['state' => 'pack', 'why' => "کلیدِ OpenAI API برای {$alias} در گاوصندوقِ هاست نیست"];

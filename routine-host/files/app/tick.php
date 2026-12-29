@@ -51,6 +51,8 @@ try { rt_ai_sync_legacy_claude_keys(); } catch (Throwable $e) { r_log('ai-legacy
 r_clock_tick();
 require_once __DIR__ . '/step3-fire.php';
 try { r_step3_fire(); } catch (Throwable $e) { r_log('step3-fire ' . substr($e->getMessage(), 0, 200)); }
+require_once __DIR__ . '/step4-fire.php';
+try { r_step4_fire(); } catch (Throwable $e) { r_log('step4-fire ' . substr($e->getMessage(), 0, 200)); }
 require_once __DIR__ . '/session-command-fire.php';
 try { r_session_command_fire(); } catch (Throwable $e) { r_log('session-command-fire ' . substr($e->getMessage(), 0, 200)); }
 try { r_session_command_watch(); } catch (Throwable $e) { r_log('session-command-watch ' . substr($e->getMessage(), 0, 200)); }
@@ -80,6 +82,7 @@ $__poll = (int) (getenv('R_POLL_SECONDS') !== false ? getenv('R_POLL_SECONDS') :
 while (time() - $__t0 < $__poll - 10) {
     sleep(10);
     try { r_step3_fire(); } catch (Throwable $e) { r_log('step3-fire(poll) ' . substr($e->getMessage(), 0, 200)); }
+    try { r_step4_fire(); } catch (Throwable $e) { r_log('step4-fire(poll) ' . substr($e->getMessage(), 0, 200)); }
     try { r_session_command_fire(); } catch (Throwable $e) { r_log('session-command-fire(poll) ' . substr($e->getMessage(), 0, 200)); }
     try { r_aron_build_fire(); } catch (Throwable $e) { r_log('aron-build-fire(poll) ' . substr($e->getMessage(), 0, 200)); }
 }
