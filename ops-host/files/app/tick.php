@@ -118,6 +118,12 @@ if (is_file(__DIR__ . '/aron_bridge_watch.php')) {
     ops_aron_bridge_watch_tick();
 }
 
+// Codex Nightly Trainer Glass Room bridge watcher (app/nightly_glass_room_watch.php, 1405-10-08): zero-Actions bidirectional sync.
+if (is_file(__DIR__ . '/nightly_glass_room_watch.php')) {
+    require_once __DIR__ . '/nightly_glass_room_watch.php';
+    ops_nightly_glass_room_watch_tick();
+}
+
 // chain-bus relay (app/bus.php, 1405-08-13): the long tick polls the private repo's chain-bus branch for ~285 s so a
 // Claude session with GitHub-only network still reaches every holding host. Last in the tick, behind its own lock.
 require_once __DIR__ . '/bus.php';

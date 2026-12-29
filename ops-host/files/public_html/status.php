@@ -53,5 +53,11 @@ echo json_encode([
         if (isset($x['checked_at'])) $x['age_s'] = time() - (int) $x['checked_at'];
         return $x;
     })(),
+    'nightly_glass_room_watch' => (function () {
+        $x = @json_decode((string) @file_get_contents(ops_var('nightly-glass-room-watch.json')), true);
+        if (!is_array($x)) return null;
+        if (isset($x['checked_at'])) $x['age_s'] = time() - (int) $x['checked_at'];
+        return $x;
+    })(),
     'routines' => $rows,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
