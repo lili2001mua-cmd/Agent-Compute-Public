@@ -249,6 +249,12 @@ function rt_ai_openai_model(string $rawModel): string {
 
 /** Dispatch a holding routine directly to OpenAI Responses API using the vault-stored API key (host-scheduled). */
 function rt_ai_dispatch_openai_api(string $processKey, string $jobId, string $runId, string $alias, array $acct, array $sec, array $basePayload, string $cvar, ?callable $httpFn = null): array {
+    if ($httpFn === null && ($processKey === 'trainer.nightly' || $jobId === 'nightly-pool') && is_file(__DIR__ . '/nightly_openai_runner.php')) {
+        require_once __DIR__ . '/nightly_openai_runner.php';
+        if (function_exists('rt_nightly_openai_run')) {
+            return rt_nightly_openai_run($runId, $alias, $acct, $sec, (string) ($basePayload['done_path'] ?? ''), $cvar);
+        }
+    }
     $token = trim((string) ($sec['token'] ?? ''));
     if ($token === '') {
         return ['state' => 'pack', 'why' => "کلیدِ OpenAI API برای {$alias} در گاوصندوقِ هاست نیست"];
