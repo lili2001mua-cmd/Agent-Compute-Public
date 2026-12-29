@@ -501,6 +501,93 @@ if ($op === 'session-command') {
     out(200, ['ok' => true, 'task' => $task, 'path' => $path, 'commit' => $sha, 'fire' => $pending ? 'pending' : 'queued']);
 }
 
+if ($op === 'session-chat') {
+    // گفتگوی زندهٔ بسته (اپ v122): خواندنِ پیام‌های کاربر (inbox/) + پاسخ‌های هوشِ مصنوعی (log.jsonl + state.json) + نتیجهٔ تستِ سه‌مرحله‌ای
+    require_once __DIR__ . '/../app/board.php';
+    $in = json_decode($body, true) ?: [];
+    $task = trim((string) ($in['task'] ?? ($_GET['task'] ?? '')));
+    if (!preg_match('/^(b[0-9]{1,8}|t-[a-z0-9-]{1,40})$/', $task)) out(400, ['ok' => false, 'error' => 'bad task']);
+    $base = 'Memory-Workflow/live-sessions/' . $task;
+    $stRaw = gh_raw($base . '/state.json');
+    $st = is_string($stRaw) ? (json_decode($stRaw, true) ?: []) : [];
+    $msgs = [];
+
+    // 1) User messages from inbox/ (up to last 15)
+    [$ic, $il] = gh('GET', '/repos/' . CTL_REPO . '/contents/' . $base . '/inbox?ref=' . CTL_BRANCH);
+    if ($ic === 200 && is_array($il)) {
+        $jfiles = array_values(array_filter($il, fn($f) => is_array($f) && str_ends_with((string) ($f['name'] ?? ''), '.json')));
+        usort($jfiles, fn($a, $b) => strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
+        foreach (array_slice($jfiles, -15) as $f) {
+            $raw = gh_raw($base . '/inbox/' . $f['name']);
+            $j = is_string($raw) ? json_decode($raw, true) : null;
+            if (!is_array($j) || empty($j['text'])) continue;
+            $msgs[] = [
+                'role' => 'user',
+                'text' => (string) $j['text'],
+                'at' => (int) ($j['at'] ?? 0),
+                'status' => (string) ($j['status'] ?? 'pending'),
+            ];
+        }
+    }
+
+    // 2) AI replies / checkpoints from log.jsonl (up to last 30 lines)
+    $logRaw = gh_raw($base . '/log.jsonl');
+    if (is_string($logRaw) && trim($logRaw) !== '') {
+        $lines = array_values(array_filter(array_map('trim', explode("\n", $logRaw)), fn($x) => $x !== ''));
+        foreach (array_slice($lines, -30) as $ln) {
+            $j = json_decode($ln, true);
+            if (!is_array($j)) continue;
+            $txt = trim((string) ($j['msg'] ?? $j['text'] ?? $j['note'] ?? $j['cursor'] ?? ''));
+            if ($txt === '') continue;
+            $at = isset($j['at']) && is_numeric($j['at']) ? (int) $j['at'] : (strtotime((string) ($j['at'] ?? $j['ts'] ?? $j['utc'] ?? '')) ?: 0);
+            $msgs[] = [
+                'role' => 'ai',
+                'text' => $txt,
+                'at' => $at,
+                'kind' => (string) ($j['kind'] ?? 'note'),
+            ];
+        }
+    }
+
+    // 3) If state.json has a cursor not already echoed as the last AI message, append it
+    $cursor = trim((string) ($st['cursor'] ?? ''));
+    if ($cursor !== '') {
+        $stAt = strtotime((string) ($st['updated_utc'] ?? '')) ?: 0;
+        $dup = false;
+        foreach ($msgs as $m) {
+            if ($m['role'] === 'ai' && $m['text'] === $cursor) { $dup = true; break; }
+        }
+        if (!$dup) {
+            $msgs[] = [
+                'role' => 'ai',
+                'text' => $cursor,
+                'at' => $stAt,
+                'kind' => (string) ($st['status'] ?? 'state'),
+            ];
+        }
+    }
+
+    usort($msgs, fn($a, $b) => ($a['at'] <=> $b['at']));
+
+    // 4) Three-way comparative test benchmark (if present for this bundle)
+    $twRaw = gh_raw('Memory-Workflow/upgrade-benchmarks/' . $task . '/three-way-test.json');
+    $tw = is_string($twRaw) ? json_decode($twRaw, true) : null;
+    if (!is_array($tw)) $tw = null;
+
+    out(200, [
+        'ok' => true,
+        'task' => $task,
+        'state' => [
+            'status' => (string) ($st['status'] ?? ''),
+            'stage' => (string) ($st['stage'] ?? ''),
+            'cursor' => $cursor,
+            'updated_utc' => (string) ($st['updated_utc'] ?? ''),
+        ],
+        'messages' => $msgs,
+        'three_way' => $tw,
+    ]);
+}
+
 if ($op === 'toggle-confirm') {
     $id = (string) ($in['challenge'] ?? '');
     $ch = ctl_json_read('challenges.json', []);
