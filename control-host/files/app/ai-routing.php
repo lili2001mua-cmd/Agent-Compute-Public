@@ -57,7 +57,7 @@ function ai_account_validate(array $in): ?string {
 function ai_account_dependents(string $alias, array $processes): array {
     $out = [];
     foreach ($processes as $k => $row) {
-        if (is_array($row) && (string) ($row['account_alias'] ?? '') === $alias) {
+        if (is_array($row) && ((string) ($row['account_alias'] ?? '') === $alias || (string) ($row['helper_alias'] ?? '') === $alias)) {
             $out[] = (string) $k;
         }
     }
@@ -190,7 +190,14 @@ function ai_handle_account_delete(array $in): array {
 
     $files = [AI_CATALOG_PATH => json_encode($cat, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n"];
     if ($deps) {
-        foreach ($deps as $pk) $exec['processes'][$pk]['account_alias'] = '';
+        foreach ($deps as $pk) {
+            if (($exec['processes'][$pk]['account_alias'] ?? '') === $alias) {
+                $exec['processes'][$pk]['account_alias'] = '';
+            }
+            if (($exec['processes'][$pk]['helper_alias'] ?? '') === $alias) {
+                unset($exec['processes'][$pk]['helper_alias']);
+            }
+        }
         $exec['updated_utc'] = gmdate('Y-m-d\TH:i:s\Z');
         $files[AI_EXECUTORS_PATH] = json_encode($exec, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
     }
@@ -305,31 +312,52 @@ function ai_handle_account_test(array $in): array {
 function ai_handle_executors_set(array $in): array {
     $pk = trim((string) ($in['process_key'] ?? ''));
     $alias = strtolower(trim((string) ($in['account_alias'] ?? '')));
+    $hasHelperKey = array_key_exists('helper_alias', $in);
+    $helper = $hasHelperKey ? strtolower(trim((string) ($in['helper_alias'] ?? ''))) : null;
     if (!preg_match(AI_PROCESS_KEY_RE, $pk)) return ['code' => 400, 'body' => ['ok' => false, 'error' => 'bad process_key']];
     $cat = ai_load_catalog();
+    $byAlias = [];
+    foreach (($cat['accounts'] ?? []) as $row) if (is_array($row) && !empty($row['alias'])) $byAlias[(string) $row['alias']] = $row;
     if ($alias !== '') {
-        $found = null;
-        foreach (($cat['accounts'] ?? []) as $row) if (($row['alias'] ?? '') === $alias) $found = $row;
+        $found = $byAlias[$alias] ?? null;
         if (!$found) return ['code' => 404, 'body' => ['ok' => false, 'error' => 'unknown account']];
         if (empty($found['enabled'])) return ['code' => 409, 'body' => ['ok' => false, 'error' => 'account is disabled']];
     }
     $exec = ai_load_executors();
+    if ($helper === null) {
+        $helper = strtolower(trim((string) ($exec['processes'][$pk]['helper_alias'] ?? '')));
+        if ($helper !== '' && $helper === $alias) $helper = '';
+    }
+    if ($helper !== '') {
+        if ($helper === $alias) {
+            return ['code' => 400, 'body' => ['ok' => false, 'error' => 'بازوی کمکی نمی‌تواند همان مجریِ اصلی باشد']];
+        }
+        $hFound = $byAlias[$helper] ?? null;
+        if (!$hFound) return ['code' => 404, 'body' => ['ok' => false, 'error' => 'unknown helper account']];
+        if (empty($hFound['enabled'])) return ['code' => 409, 'body' => ['ok' => false, 'error' => 'helper account is disabled']];
+        if (strtolower((string) ($hFound['mode'] ?? '')) !== 'api_key') {
+            return ['code' => 400, 'body' => ['ok' => false, 'error' => 'بازوی کمکی فقط می‌تواند از نوع کلید API (api_key) باشد']];
+        }
+    }
     $label = trim((string) ($in['label'] ?? ($exec['processes'][$pk]['label'] ?? $pk)));
     $exec['version'] = 1;
     $exec['updated_utc'] = gmdate('Y-m-d\TH:i:s\Z');
-    $exec['processes'][$pk] = [
+    $procRow = [
         'label' => mb_substr($label, 0, 80),
         'account_alias' => $alias,
         'updated_at' => time(),
     ];
+    if ($helper !== '') $procRow['helper_alias'] = $helper;
+    $exec['processes'][$pk] = $procRow;
     require_once __DIR__ . '/toggle.php';
+    $commitTarget = ($alias ?: 'none') . ($helper !== '' ? ('+' . $helper) : '');
     [$ok, $sha] = ctl_commit(
         [AI_EXECUTORS_PATH => json_encode($exec, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n"],
-        'ai-routing: انتخابِ مجریِ ' . $pk . ' -> ' . ($alias ?: 'none') . ' از اپ [skip ci]'
+        'ai-routing: انتخابِ مجریِ ' . $pk . ' -> ' . $commitTarget . ' از اپ [skip ci]'
     );
     if (!$ok) return ['code' => 502, 'body' => ['ok' => false, 'error' => 'commit failed: ' . $sha]];
     ctl_json_write('ai-process-executors.json', $exec);
-    ctl_log('process-executors-set ' . $pk . '=' . $alias);
+    ctl_log('process-executors-set ' . $pk . '=' . $commitTarget);
     return ['code' => 200, 'body' => ['ok' => true, 'executors' => $exec]];
 }
 

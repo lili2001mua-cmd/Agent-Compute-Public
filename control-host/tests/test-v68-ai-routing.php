@@ -79,10 +79,11 @@ check(ai_account_validate(['alias' => 'acct-x', 'name' => 'تست', 'team' => '�
 // 4. Process executor validation & deletion dependency guard
 $procs = [
     'trainer.nightly' => ['label' => 'اجرای شبانه', 'account_alias' => 'acct-claude-main'],
-    'trainer.step3_mapping' => ['label' => 'گامِ ۳', 'account_alias' => 'acct-grok-trainer'],
+    'trainer.step3_mapping' => ['label' => 'گامِ ۳', 'account_alias' => 'acct-grok-trainer', 'helper_alias' => 'acct-gemini-main'],
 ];
 $deps = ai_account_dependents('acct-claude-main', $procs);
 check($deps === ['trainer.nightly'], 'ai_account_dependents finds processes using account');
+check(ai_account_dependents('acct-gemini-main', $procs) === ['trainer.step3_mapping'], 'ai_account_dependents finds processes using account as helper_alias');
 check(ai_account_dependents('acct-unused', $procs) === [], 'ai_account_dependents empty for unused account');
 
 // 5. Vault delete removes encrypted file cleanly

@@ -95,6 +95,23 @@ $committedPaths = [];
 $r3 = rt_step3_openai_gemini_run('b9701', 'step3-b9701-3', 'acct-codex-trainer', $acct, $sec, $tmpVar, fn() => [429, '{}'], $gemOk, $ghMock, $gemSec);
 s3_assert($r3['state'] === 'pack' && ($r3['code'] ?? 0) === 429 && $committedPaths === [], 'Codex 429 halts with cooldown and zero commits');
 
+// 5. No helper configured (helperCfg = null, gemSecOverride = null) -> single-executor codex, zero Gemini calls
+$committedPaths = [];
+$gemCalled = false;
+$gemSpy = function (string $url, array $hdrs, string $body) use (&$gemCalled, $gemOk): array {
+    $gemCalled = true;
+    return $gemOk($url, $hdrs, $body);
+};
+$r4 = rt_step3_openai_gemini_run('b9701', 'step3-b9701-4', 'acct-codex-trainer', $acct, $sec, $tmpVar, $oaiOk, $gemSpy, $ghMock, null, null);
+s3_assert($r4['state'] === 'fired' && $r4['helper_ok'] === false && $gemCalled === false && str_contains($r4['via'], '(codex)'), 'when helper_alias is unset, Gemini is NOT called and Codex runs solo');
+
+// 6. Explicit helperCfg (acct-gemini-main) -> codex+gemini hybrid
+$committedPaths = [];
+$gemCalled = false;
+$helperCfg = ['alias' => 'acct-gemini-main', 'provider' => 'gemini', 'model' => 'gemini-2.5-flash', 'sec' => $gemSec];
+$r5 = rt_step3_openai_gemini_run('b9701', 'step3-b9701-5', 'acct-codex-trainer', $acct, $sec, $tmpVar, $oaiOk, $gemSpy, $ghMock, null, $helperCfg);
+s3_assert($r5['state'] === 'fired' && $r5['helper_ok'] === true && $gemCalled === true && str_contains($r5['via'], 'codex+gemini'), 'explicit helperCfg runs codex+gemini hybrid');
+
 @unlink($tmpVar . '/ai-token-usage.jsonl');
 @rmdir($tmpVar);
 echo "OK: step3_openai_gemini_runner tests passed ({$pass} assertions)\n";

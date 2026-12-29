@@ -207,6 +207,24 @@ function rt_ai_fire_process(string $processKey, string $jobId, string $runId, ar
 
     $provider = strtolower(trim((string) ($acct['provider'] ?? '')));
     if ($mode === 'api_key' && in_array($provider, ['codex', 'chatgpt'], true) && (empty($sec['url']) || str_contains((string) $sec['url'], 'api.openai.com'))) {
+        // Resolve optional helper_alias configured for this process in process-executors.json
+        $helperAlias = strtolower(trim((string) ($exec['processes'][$processKey]['helper_alias'] ?? '')));
+        $helperCfg = null;
+        if ($helperAlias !== '' && $helperAlias !== $alias) {
+            foreach (($cat['accounts'] ?? []) as $hRow) {
+                if (is_array($hRow) && ($hRow['alias'] ?? '') === $helperAlias && !empty($hRow['enabled'])) {
+                    $hSec = ($mk !== null) ? ai_vault_get($cvar . '/ai-vault', $mk, $helperAlias) : null;
+                    $helperCfg = [
+                        'alias' => $helperAlias,
+                        'provider' => strtolower(trim((string) ($hRow['provider'] ?? ''))),
+                        'model' => (string) ($hRow['model'] ?? ''),
+                        'sec' => is_array($hSec) ? $hSec : [],
+                    ];
+                    break;
+                }
+            }
+        }
+        $basePayload['_helper_cfg'] = $helperCfg;
         return rt_ai_dispatch_openai_api($processKey, $jobId, $runId, $alias, $acct, is_array($sec) ? $sec : [], $basePayload, $cvar);
     }
 
@@ -258,7 +276,8 @@ function rt_ai_dispatch_openai_api(string $processKey, string $jobId, string $ru
     if ($httpFn === null && ($processKey === 'trainer.step3_mapping' || $processKey === 'trainer.one_button_to_step3' || $jobId === 'step3-bundle') && is_file(__DIR__ . '/step3_openai_gemini_runner.php')) {
         require_once __DIR__ . '/step3_openai_gemini_runner.php';
         if (function_exists('rt_step3_openai_gemini_run')) {
-            return rt_step3_openai_gemini_run((string) ($basePayload['key'] ?? ''), $runId, $alias, $acct, $sec, $cvar);
+            $hCfg = is_array($basePayload['_helper_cfg'] ?? null) ? $basePayload['_helper_cfg'] : null;
+            return rt_step3_openai_gemini_run((string) ($basePayload['key'] ?? ''), $runId, $alias, $acct, $sec, $cvar, null, null, null, null, $hCfg);
         }
     }
     $token = trim((string) ($sec['token'] ?? ''));
