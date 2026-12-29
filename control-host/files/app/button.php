@@ -253,15 +253,27 @@ function btn_watch_enrich(array $s, callable $same): bool {
     file_put_contents($tmpZip, $zipBin);
     $filesToCommit = [];
     $base = "Memory-Workflow/intake-pool/state/telegram/{$key}";
+    $coverDriveId = '';
     if (class_exists('ZipArchive')) {
         $zip = new ZipArchive();
         if ($zip->open($tmpZip) === true) {
+            $frameIdx = [];
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $name = (string) $zip->getNameIndex($i);
                 $bn = basename($name);
                 if (in_array($bn, ['transcript.md', 'enrichment.json', 'REVIEW.md'], true)) {
                     $content = $zip->getFromIndex($i);
                     if (is_string($content)) $filesToCommit["{$base}/{$bn}"] = $content;
+                } elseif (preg_match('/\.(jpe?g|png)$/i', $bn)) {
+                    $frameIdx[$bn] = $i;
+                }
+            }
+            if ($frameIdx && function_exists('board_save_cover_bytes')) {
+                ksort($frameIdx);
+                $vals = array_values($frameIdx);
+                $midBytes = $zip->getFromIndex($vals[intdiv(count($vals), 2)]);
+                if (is_string($midBytes) && strlen($midBytes) > 100) {
+                    $coverDriveId = board_save_cover_bytes($key, $midBytes);
                 }
             }
             $zip->close();
@@ -272,6 +284,7 @@ function btn_watch_enrich(array $s, callable $same): bool {
     $stDoc = is_array($en['status_doc'] ?? null) ? $en['status_doc'] : ['key' => $key, 'source' => 'telegram'];
     $stDoc['status'] = 'تحلیل‌شده';
     $stDoc['enriched_utc'] = gmdate('Y-m-d\TH:i:s\Z');
+    if ($coverDriveId !== '') $stDoc['cover_drive_id'] = $coverDriveId;
     $filesToCommit["{$base}/status.json"] = json_encode($stDoc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
 
     [$ok, $sha] = btn_commit_files($filesToCommit, "host-bridge: فرودِ گامِ ۲ برای {$key}");

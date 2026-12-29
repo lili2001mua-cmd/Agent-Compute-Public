@@ -195,8 +195,8 @@ function board_cover_file(string $k): ?string {
     $dir = board_var('covers'); if (!is_dir($dir)) mkdir($dir, 0700, true);
     $f = $dir . '/' . md5($k) . '.jpg'; $miss = $f . '.none';
     if (is_file($f)) return $f;
-    // ⛔ نامِ تازهٔ نشانِ «نبود» (۱۴۰۵-۰۸-۱۸): نشان‌های پیشین پیش از راهِ عکسیِ Drive ساخته شده بودند و یک روز کاورِ ۵۵ بستهٔ عکسی را می‌بستند.
-    $miss = $f . '.none3';
+    // ⛔ نامِ تازهٔ نشانِ «نبود» (۱۴۰۵-۱۰-۰۸): با فعال‌شدنِ cover_drive_id در مسیرِ پلِ هاست، نشان‌های کهنهٔ «نبود» دور ریخته می‌شوند.
+    $miss = $f . '.none4';
     if (is_file($miss) && time() - filemtime($miss) < 3600) return null;   // یک ساعت، نه یک روز: نبودِ کاور زود بازآزموده شود
     // ⛔ هیچ بسته‌ای قابی روی گیت ندارد (قفل: photo-bundle-stays-off-git — عکس از ۱۴۰۵-۰۷-۰۵ ، ویدیو از ۱۴۰۵-۰۸-۲۰ · ردیف:
     //    video-frames-ride-git-after-drive-already-has-them)؛ کاور فقط از Drive و فقط در کشِ همین هاست می‌ماند
@@ -213,6 +213,51 @@ function board_cover_file(string $k): ?string {
     return $f;
 }
 
+/** Save cover bytes to local cache immediately and upload to BACKUP-owned intake-pool/covers/<key>.jpg; returns Drive ID or ''. */
+function board_save_cover_bytes(string $k, string $raw): string {
+    if (!preg_match('/^[A-Za-z0-9_+-]{3,90}$/', $k) || strlen($raw) < 100) return '';
+    $dir = board_var('covers'); if (!is_dir($dir)) @mkdir($dir, 0700, true);
+    $f = $dir . '/' . md5($k) . '.jpg';
+    @unlink($f . '.none3'); @unlink($f . '.none4');
+    $outBytes = $raw;
+    if (function_exists('imagecreatefromstring') && ($im = @imagecreatefromstring($raw))) {
+        $w = imagesx($im); $h = imagesy($im);
+        if ($w > 480) { $nh = (int) round($h * 480 / $w); $sm = imagecreatetruecolor(480, $nh); imagecopyresampled($sm, $im, 0, 0, 0, 0, 480, $nh, $w, $h); $im = $sm; }
+        ob_start(); imagejpeg($im, null, 78); $jb = ob_get_clean();
+        if (is_string($jb) && strlen($jb) > 100) $outBytes = $jb;
+    }
+    file_put_contents($f . '.tmp', $outBytes); rename($f . '.tmp', $f);
+
+    $tok = board_drive_token();
+    if ($tok === null) return '';
+    $drGet = function (string $url) use ($tok): ?array {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20,
+            CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $tok, 'User-Agent: control-hohedoc']]);
+        $b = curl_exec($ch); $c = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        return ($c >= 200 && $c < 300 && is_string($b)) ? json_decode($b, true) : null;
+    };
+    $q1 = rawurlencode("name='intake-pool' and mimeType='application/vnd.google-apps.folder' and trashed=false and 'me' in owners");
+    $r1 = $drGet("https://www.googleapis.com/drive/v3/files?q={$q1}&fields=files(id)");
+    $ipId = (string) ($r1['files'][0]['id'] ?? '');
+    if ($ipId === '') return '';
+    $q2 = rawurlencode("name='covers' and '{$ipId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false");
+    $r2 = $drGet("https://www.googleapis.com/drive/v3/files?q={$q2}&fields=files(id)");
+    $covId = (string) ($r2['files'][0]['id'] ?? '');
+    if ($covId === '') return '';
+    $bnd = '===ctlcover' . md5($k) . '===';
+    $meta = json_encode(['name' => $k . '.jpg', 'parents' => [$covId]], JSON_UNESCAPED_SLASHES);
+    $mp = "--{$bnd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{$meta}\r\n"
+        . "--{$bnd}\r\nContent-Type: image/jpeg\r\n\r\n{$outBytes}\r\n--{$bnd}--\r\n";
+    $ch = curl_init('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_POST => true,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $tok, 'Content-Type: multipart/related; boundary=' . $bnd, 'User-Agent: control-hohedoc'],
+        CURLOPT_POSTFIELDS => $mp]);
+    $ub = curl_exec($ch); $uc = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+    $uj = ($uc >= 200 && $uc < 300 && is_string($ub)) ? json_decode($ub, true) : null;
+    return is_array($uj) ? (string) ($uj['id'] ?? '') : '';
+}
+
 /** Cover of a bundle from Drive: the lasting cover (cover_drive_id), then the frame bundle-cover.py picked, then slide 1
  *  of a photo bundle or the middle frame of the first video. Read with the holding's single Drive account — the same account and files
  *  studio.hohedoc.ir uses (var/drive-default.json, var/drive-accounts/<ACC>.json, var/drive-web-client.json in the sibling
@@ -227,10 +272,12 @@ function board_photo_cover(string $k, string $pick = ''): ?string {
     // ⛔ کاورِ ماندگار اول (۱۴۰۵-۰۸-۱۹ · ردیف: photo-bundle-cover-dies-with-the-drive-purge · قفل: photo-bundle-cover-outlives-the-purge):
     //    تحویلِ شبانه پوشهٔ درایوِ بسته را همان شب پاک می‌کند؛ نسخهٔ intake-pool/covers/<key>.jpg می‌ماند (Sys.scripts/pool_cover_keep.py).
     $fr = [];
+    $directImg = '';
     $up = $st['drive_files']['uploaded'] ?? [];
     foreach ((array) $up as $u) {
         $p = (string) ($u['rel_path'] ?? ''); $id = (string) ($u['drive_id'] ?? '');
         if ($id !== '' && str_starts_with($p, 'frames/') && preg_match('/\.(jpe?g|png|webp)$/i', $p)) $fr[$p] = $id;
+        elseif ($id !== '' && $directImg === '' && preg_match('/\.(jpe?g|png|webp)$/i', $p)) $directImg = $id;
     }
     ksort($fr);
     $frame = '';
@@ -240,6 +287,8 @@ function board_photo_cover(string $k, string $pick = ''): ?string {
         $first = preg_replace('/_f\d+\.jpg$/i', '', $names[0]);
         $mine = array_values(array_filter($names, fn($n) => str_starts_with($n, $first . '_f'))) ?: $names;
         $frame = $fr[$mine[intdiv(count($mine), 2)]];
+    } elseif ($directImg !== '') {
+        $frame = $directImg;
     }
     // کاورِ ماندگار اول (پوشهٔ بسته پس از تحویل پاک می‌شود)، بعد قابِ گزیدهٔ bundle-cover.py ، بعد قابِ قاعده.
     $ids = array_values(array_unique(array_filter([(string) ($st['cover_drive_id'] ?? ''), $pick, $frame])));
