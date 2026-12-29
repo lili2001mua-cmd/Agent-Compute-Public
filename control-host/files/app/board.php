@@ -404,6 +404,15 @@ function board_queue(array $pc, ?array $ni): array {
     return ['total' => count($rows), 'urgent' => count(array_filter($rows, fn($x) => $x['urgent'])), 'groups' => $groups, 'items' => $items];
 }
 
+/** Returns the first valid Telegram URL (t.me / tg://) among candidates; never returns Instagram or other web URLs. */
+function board_telegram_link(?string ...$candidates): string {
+    foreach ($candidates as $raw) {
+        $u = trim((string) ($raw ?? ''));
+        if ($u !== '' && preg_match('#^(?:https?://t\.me/|tg://)#i', $u)) return $u;
+    }
+    return '';
+}
+
 function board_build(): array {
     $L = json_decode((string) gh_raw('Memory-Workflow/mapping-ledger/ledger.json'), true)['entries'] ?? null;
     $P = gh_raw('Memory-Workflow/upgrade-adoption/probes.yaml');
@@ -419,11 +428,16 @@ function board_build(): array {
     $closed = []; foreach ($rm as $r) $closed[$r[2]] ??= $r[1];
     $pool = []; foreach (($pc['statuses'] ?? []) as $s) $pool[$s['key']] = $s;
     preg_match_all('/^## (\S+) \(منبع/m', $docs, $dm); $docsClosed = array_flip($dm[1]);
-    // content links: nightly index first, pool archive on top
+    // content links: Telegram archive links only (never fall back to Instagram source_url for the Telegram «محتوا» button)
     $links = [];
     $ni = json_decode((string) gh_raw('Memory-Workflow/nightly-pool/index.json'), true);
-    foreach ((array) ($ni['items'] ?? $ni ?? []) as $r) if (is_array($r) && !empty($r['key'])) { $l = $r['archive_link'] ?? $r['link'] ?? $r['source_url'] ?? ''; if ($l) $links[$r['key']] = $l; }
-    foreach ($pool as $k => $s) { $a = $s['archive'] ?? []; $l = $a['link'] ?? $s['source_url'] ?? ''; if ($l) $links[$k] = $l; }
+    foreach ((array) ($ni['items'] ?? $ni ?? []) as $r) if (is_array($r) && !empty($r['key'])) { $l = board_telegram_link($r['archive_link'] ?? null, $r['link'] ?? null); if ($l !== '') $links[$r['key']] = $l; }
+    foreach ($pool as $k => $s) { $a = $s['archive'] ?? []; $l = board_telegram_link($a['link'] ?? null); if ($l !== '') $links[$k] = $l; }
+    $bs = function_exists('ctl_json_read') ? ctl_json_read('button-state.json', []) : [];
+    if (is_array($bs) && !empty($bs['key'])) {
+        $bl = board_telegram_link($bs['link'] ?? null);
+        if ($bl !== '' && empty($links[$bs['key']])) $links[$bs['key']] = $bl;
+    }
     // report heads, cached by blob sha
     $heads = board_read('report-heads.json', []);
     [$cr, $rl] = gh('GET', '/repos/' . CTL_REPO . '/contents/Memory-Workflow/intake-pool/reports?ref=' . CTL_BRANCH);

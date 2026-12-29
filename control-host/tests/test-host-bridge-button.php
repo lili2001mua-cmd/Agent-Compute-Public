@@ -53,6 +53,14 @@ tg_button_mark('step1', ['key' => 'b9502', 'note' => 'test']);
 $st = json_decode((string) file_get_contents($tmpCtl . '/button-state.json'), true);
 ok(($st['stage'] ?? '') === 'step1' && ($st['key'] ?? '') === 'b9502', 'tg_button_mark advances queued -> step1 with key');
 
+// 4) board.php content link guard: never fall back to Instagram source_url for Telegram «محتوا» button
+require_once $root . '/control-host/files/app/board.php';
+ok(board_telegram_link('https://t.me/c/3977407606/1808') === 'https://t.me/c/3977407606/1808', 'board_telegram_link accepts t.me/c archive link');
+ok(board_telegram_link('https://www.instagram.com/reel/DhXyihKRBY0/') === '', 'board_telegram_link rejects Instagram URL');
+ok(board_telegram_link(null, 'https://www.instagram.com/reel/X/', 'https://t.me/c/3977407606/1808') === 'https://t.me/c/3977407606/1808', 'board_telegram_link skips non-Telegram URLs and picks Telegram link');
+$boardCode = (string) file_get_contents($root . '/control-host/files/app/board.php');
+ok(!str_contains($boardCode, "\$s['source_url']"), 'board.php does not fall back to pool source_url (Instagram)');
+
 // Cleanup
 @unlink($tmpCtl . '/button-state.json');
 @unlink($tmpCtl . '/button.lock');
