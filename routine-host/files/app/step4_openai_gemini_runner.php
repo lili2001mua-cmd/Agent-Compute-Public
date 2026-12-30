@@ -330,5 +330,8 @@ function rt_step4_openai_gemini_run(
         'idea_keep_drive' => $ideaKeepDrive,
         'chat_query' => $chatQuery,
         'fallback_from' => $usedGeminiFallback ? $alias : '',
+        'feedback_json' => $files["Memory-Workflow/step3-feedback/{$key}.json"],
+        'report_md' => $files["Memory-Workflow/close-package/audits/{$key}-step4-report.md"],
+        'pending_close' => $pendingClose,
     ];
 }

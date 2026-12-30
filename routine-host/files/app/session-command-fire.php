@@ -54,8 +54,16 @@ function sc_is_step4_command(string $cmdText): bool {
     return (bool) preg_match('/(گامِ?\s*(?:۴|4)\b|پاک‌کردن و بستن|close-package|archive-bundle)/u', $cmdText);
 }
 
-/** After trainer.step4 (Phase A) succeeds, mark Step 4 inbox command(s) done, update state.json/log.jsonl, and return true if more pending commands remain. */
-function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes): bool {
+/**
+ * After trainer.step4 Phase A succeeds for a signed user Step-4 button command, complete full atomic Step-4 closure on main:
+ *   - Lands step3-feedback/<key>.json and close-package/audits/<key>-step4-report.md on main
+ *   - Appends success row to Memory-Workflow/close-package/_runs.md (moves bundle to column "4" in board.php)
+ *   - Updates Memory-Workflow/intake-pool/state/telegram/<key>/status.json to "بسته‌شده"
+ *   - Updates Memory-Workflow/close-package/request.json and queues pending-drive-prune.json (unless idea_keep_drive lock applies)
+ *   - Marks Step-4 inbox command(s) done, sets live-sessions/<key>/state.json to stage="4-closed" / status="done" (lights green checkmark in app)
+ * Returns true if any other distinct pending commands remain in inbox.
+ */
+function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes, ?callable $ghFn = null, ?callable $notifyFn = null): bool {
     if (!is_file(__DIR__ . '/nightly_openai_runner.php')) return false;
     require_once __DIR__ . '/nightly_openai_runner.php';
     $repoFull = defined('R_PRIVATE_REPO') ? (string) R_PRIVATE_REPO : 'lili2001mua-cmd/Agent-Project-Backup';
@@ -63,14 +71,14 @@ function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes): boo
     $inboxPath = "{$base}/inbox";
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
 
-    [$ic, $ilist] = rt_nightly_gh('GET', "/repos/{$repoFull}/contents/" . str_replace('%2F', '/', rawurlencode($inboxPath)) . '?ref=main', null, 'application/vnd.github+json');
+    [$ic, $ilist] = rt_nightly_gh('GET', "/repos/{$repoFull}/contents/" . str_replace('%2F', '/', rawurlencode($inboxPath)) . '?ref=main', null, 'application/vnd.github+json', $ghFn);
     $pendingFiles = [];
     if ($ic === 200 && is_array($ilist)) {
         usort($ilist, fn($a, $b) => strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
         foreach ($ilist as $item) {
             $name = (string) ($item['name'] ?? '');
             if (!str_ends_with($name, '.json')) continue;
-            $raw = rt_nightly_gh_raw($repoFull, "{$inboxPath}/{$name}");
+            $raw = rt_nightly_gh_raw($repoFull, "{$inboxPath}/{$name}", $ghFn);
             if ($raw === null) continue;
             $j = json_decode($raw, true);
             if (!is_array($j) || (string) ($j['status'] ?? '') !== 'pending') continue;
@@ -86,19 +94,89 @@ function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes): boo
             $batch[] = $pf;
         }
     }
+
     $branch = (string) ($aiRes['branch'] ?? '');
     $via = (string) ($aiRes['via'] ?? 'trainer.step4');
-    $keepDrive = !empty($aiRes['idea_keep_drive']) ? 'بله (قفلِ ایده)' : 'خیر';
-    $summaryFa = "✅ فازِ الفِ گامِ ۴ ({$task}) با موفقیت روی شاخهٔ `{$branch}` آماده شد (مجری: {$via}):\n"
-        . "• بازخوردِ گامِ ۳ (`step3-feedback/{$task}.json`)، گزارشِ اثربخشی و درخواستِ بستن (`close-package/pending/{$task}.json`) ثبت شد.\n"
-        . "• نگهداشتِ فایلِ درایو: {$keepDrive} · هیچ حذفِ مخربی روی سرور انجام نشد (آمادهٔ فازِ ب برای بستنِ نهایی).";
-    $shortCursor = "✅ فازِ الفِ گامِ ۴ ({$task}) آماده شد — شاخه: {$branch}";
+    $ideaKeepDrive = !empty($aiRes['idea_keep_drive']);
+    $chatQuery = trim((string) ($aiRes['chat_query'] ?? ''));
+    $driveNote = $ideaKeepDrive
+        ? 'نگهداشتِ فایلِ درایو (قفلِ ویدیوی ایده فعال است)'
+        : 'در صفِ پاک‌سازیِ خودکارِ درایو (`pending-drive-prune.json`) ثبت شد';
 
-    $stateRaw = rt_nightly_gh_raw($repoFull, "{$base}/state.json");
-    $state = ($stateRaw !== null) ? (json_decode($stateRaw, true) ?: []) : [];
-    $logRaw = rt_nightly_gh_raw($repoFull, "{$base}/log.jsonl") ?? '';
+    $summaryFa = "✅ پایانِ کاملِ گامِ ۴ ({$task}) — بسته بسته و بایگانی شد (مجری: {$via}):\n"
+        . "• بازخوردِ گامِ ۳ (`step3-feedback/{$task}.json`) و گزارشِ اثربخشی (`{$task}-step4-report.md`) روی `main` ثبت شد.\n"
+        . "• وضعیتِ بسته در استخر به «بسته‌شده» تغییر کرد و ردیفِ موفقیت در `close-package/_runs.md` نشست (انتقال به ستونِ «گامِ ۴»).\n"
+        . "• درایو: {$driveNote}.";
+    $shortCursor = "✅ گامِ ۴ ({$task}) کامل بسته و بایگانی شد.";
 
     $changes = [];
+
+    // 1) Land Phase-A feedback & effectiveness audit directly on main
+    if (!empty($aiRes['feedback_json']) && is_string($aiRes['feedback_json'])) {
+        $changes["Memory-Workflow/step3-feedback/{$task}.json"] = $aiRes['feedback_json'];
+    }
+    if (!empty($aiRes['report_md']) && is_string($aiRes['report_md'])) {
+        $changes["Memory-Workflow/close-package/audits/{$task}-step4-report.md"] = $aiRes['report_md'];
+    }
+
+    // 2) Update status.json -> بسته‌شده
+    $statusPath = "Memory-Workflow/intake-pool/state/telegram/{$task}/status.json";
+    $statusRaw = rt_nightly_gh_raw($repoFull, $statusPath, $ghFn);
+    $sourceKind = 'telegram';
+    if (is_string($statusRaw) && trim($statusRaw) !== '') {
+        $stObj = json_decode($statusRaw, true);
+        if (is_array($stObj)) {
+            $sourceKind = trim((string) ($stObj['source'] ?? 'telegram')) ?: 'telegram';
+            $stObj['status'] = 'بسته‌شده';
+            $stObj['closed_utc'] = $nowIso;
+            $stObj['closed_by'] = 'host-step4';
+            $changes[$statusPath] = json_encode($stObj, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
+        }
+    }
+
+    // 3) Append idempotent success row to Memory-Workflow/close-package/_runs.md
+    $runsPath = 'Memory-Workflow/close-package/_runs.md';
+    $runsRaw = rt_nightly_gh_raw($repoFull, $runsPath, $ghFn) ?? '';
+    $alreadyClosed = (bool) preg_match('/\|\s*' . preg_quote($task, '/') . '\s*\|[^|\n]*\|\s*no\s*\|\s*success\s*\|/', $runsRaw);
+    if (!$alreadyClosed) {
+        $runRow = "| {$nowIso} | host-step4 | {$task} | {$sourceKind} | no | success |\n";
+        $changes[$runsPath] = ($runsRaw !== '' && !str_ends_with($runsRaw, "\n") ? $runsRaw . "\n" : $runsRaw) . $runRow;
+    }
+
+    // 4) Record closed request in Memory-Workflow/close-package/request.json
+    $changes['Memory-Workflow/close-package/request.json'] = json_encode([
+        'key' => $task,
+        'dry_run' => 'no',
+        'query' => $chatQuery,
+        'discard' => 'no',
+        'note' => "گامِ ۴ کامل از دکمهٔ نرم‌افزار اجرا و بسته شد ({$nowIso} · {$via}" . ($branch !== '' ? " · {$branch}" : '') . ').',
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
+
+    // 5) Queue Drive prune if not protected by idea-package-media-is-kept lock
+    if (!$ideaKeepDrive) {
+        $prunePath = 'Memory-Workflow/close-package/pending-drive-prune.json';
+        $pruneRaw = rt_nightly_gh_raw($repoFull, $prunePath, $ghFn);
+        $pruneDoc = is_string($pruneRaw) ? (json_decode($pruneRaw, true) ?: ['pending' => []]) : ['pending' => []];
+        $plist = is_array($pruneDoc['pending'] ?? null) ? $pruneDoc['pending'] : [];
+        $exists = false;
+        foreach ($plist as $row) {
+            if ((is_array($row) && ($row['key'] ?? '') === $task) || $row === $task) {
+                $exists = true;
+                break;
+            }
+        }
+        if (!$exists) {
+            $plist[] = ['key' => $task, 'added_utc' => $nowIso, 'reason' => 'host-step4-close'];
+            $pruneDoc['pending'] = $plist;
+            $changes[$prunePath] = json_encode($pruneDoc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
+        }
+    }
+
+    // 6) Finalize live-session inbox, state.json (stage=4-closed, status=done), log.jsonl, HANDOFF.md, done.json
+    $stateRaw = rt_nightly_gh_raw($repoFull, "{$base}/state.json", $ghFn);
+    $state = ($stateRaw !== null) ? (json_decode($stateRaw, true) ?: []) : [];
+    $logRaw = rt_nightly_gh_raw($repoFull, "{$base}/log.jsonl", $ghFn) ?? '';
+
     foreach ($batch as $idx => $bf) {
         $d = $bf['data'];
         $d['status'] = 'done';
@@ -109,8 +187,8 @@ function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes): boo
         $changes[$bf['path']] = json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
     }
     $newState = array_merge($state, [
-        'stage' => '4-close-phase-a',
-        'status' => 'idle',
+        'stage' => '4-closed',
+        'status' => 'done',
         'cursor' => $shortCursor,
         'holder' => null,
         'updated_utc' => $nowIso,
@@ -129,12 +207,32 @@ function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes): boo
     $entries[] = json_encode(['ts' => $nowIso, 'actor' => $via, 'kind' => 'result', 'text' => $summaryFa], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $changes["{$base}/log.jsonl"] = ($logRaw !== '' && !str_ends_with($logRaw, "\n") ? $logRaw . "\n" : $logRaw) . implode("\n", $entries) . "\n";
 
+    $changes["{$base}/HANDOFF.md"] = "# دست‌به‌دستِ کارِ {$task}\n\n"
+        . "- **آخرین اجرا:** `{$runId}` · مجری: `{$via}` · زمانِ UTC: `{$nowIso}`\n"
+        . "- **وضعیت:** `done` · مرحله: `4-closed`\n\n"
+        . "## خلاصهٔ بستنِ کامل\n\n{$summaryFa}\n";
+
+    $changes["Memory-Workflow/routine-host/runs/{$runId}.done.json"] = json_encode([
+        'status' => 'done',
+        'job' => 'step4-close',
+        'run_id' => $runId,
+        'task' => $task,
+        'executor' => $via,
+        'branch' => $branch,
+        'at_utc' => $nowIso,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+
     $emp = str_contains($via, 'gemini') ? 'Employee-Type: gemini' : 'Employee-Type: codex';
-    $commitMsg = "live-session {$task}: ثبتِ نتیجهٔ فازِ الفِ گامِ ۴ ({$branch}) [skip ci]\n\n{$emp}\nVia: api";
-    rt_nightly_gh_commit($repoFull, $changes, $commitMsg);
-    if (function_exists('r_notify')) {
-        r_notify($summaryFa);
+    $writer = str_contains($via, 'gemini') ? 'Writer: pool-archiver · gemini-cli' : 'Writer: pool-archiver · codex-cli';
+    $commitMsg = "step4 {$task}: بستن و بایگانیِ کاملِ بسته از دکمهٔ نرم‌افزار [skip ci]\n\n{$emp}\n{$writer}\nVia: api";
+    [$ok, $info] = rt_nightly_gh_commit($repoFull, $changes, $commitMsg, $ghFn);
+    if (!$ok) {
+        if ($notifyFn !== null) $notifyFn("⚠️ «{$task}» — ثبتِ نهاییِ گامِ ۴ روی main شکست خورد: {$info}");
+        elseif (function_exists('r_notify')) r_notify("⚠️ «{$task}» — ثبتِ نهاییِ گامِ ۴ روی main شکست خورد: {$info}");
+        return false;
     }
+    if ($notifyFn !== null) $notifyFn($summaryFa);
+    elseif (function_exists('r_notify')) r_notify($summaryFa);
     return count($pendingFiles) > count($batch);
 }
 
