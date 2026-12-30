@@ -31,6 +31,6 @@ return [
     'button_intake'       => ['roles' => [], 'args' => ['key' => 'str:(b[0-9]{1,8})?', 'req_id' => 'str:.{0,40}'], 'retry' => true, 'tg' => true],
     'button_deliver'      => ['roles' => [], 'args' => ['key' => 'str:b[0-9]{1,8}'], 'retry' => true, 'tg' => true],
     'button_revoke_drive' => ['roles' => [], 'args' => ['key' => 'str:.{0,20}', 'permissions' => 'json'], 'retry' => true],
-    // phase 12 — internal only: purge a closed bundle's own posts from allowlisted Trainer Telegram channels on Step 4 close
-    'step4_purge_channel' => ['roles' => [], 'args' => ['key' => 'str:b[0-9]{1,8}'], 'retry' => false, 'tg' => true],
+    // phase 12 — internal tick + admin: purge a closed bundle's own posts from allowlisted Trainer Telegram channels on Step 4 close
+    'step4_purge_channel' => ['roles' => ['admin'], 'args' => ['key' => 'str:b[0-9]{1,8}'], 'retry' => false, 'tg' => true],
 ];

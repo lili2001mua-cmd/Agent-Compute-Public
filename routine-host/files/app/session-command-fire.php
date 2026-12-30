@@ -276,40 +276,25 @@ function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes, ?cal
     return count($pendingFiles) > count($batch);
 }
 
-/** Enqueue internal step4_purge_channel job on sibling tg-host (picked up within 1 min by tg-host/app/tick.php). */
-function sc_enqueue_tg_channel_purge(string $task, ?string $queueDirOverride = null): bool {
+/** Enqueue Step-4 channel purge request on shared control.hohedoc.ir/var/purge-req/ (picked up within 1 min by tg-host/app/tick.php). */
+function sc_enqueue_tg_channel_purge(string $task, ?string $reqDirOverride = null): bool {
     if (!preg_match('/^b[0-9]{1,8}$/', $task)) return false;
-    $qdir = $queueDirOverride;
-    if ($qdir === null) {
-        $root = defined('R_ROOT') ? (string) R_ROOT : __DIR__ . '/..';
-        $real = (string) (realpath($root) ?: $root);
-        $parent = dirname($real);
-        $prefer = str_contains($real, 'hohe1.ir')
-            ? ['tg.hohe1.ir', 'tg.hohedoc.ir']
-            : ['tg.hohedoc.ir', 'tg.hohe1.ir'];
-        foreach ($prefer as $d) {
-            $cand = $parent . '/' . $d . '/var/queue';
-            if (is_dir($cand) || is_dir($parent . '/' . $d . '/var')) {
-                $qdir = $cand;
-                break;
-            }
-        }
-    }
-    if ($qdir === null || $qdir === '') return false;
-    if (!is_dir($qdir)) @mkdir($qdir, 0700, true);
-    if (!is_dir($qdir)) return false;
-    $id = bin2hex(random_bytes(16));
+    $dir = $reqDirOverride ?? (f_control_var() . '/purge-req');
+    if ($dir === '') return false;
+    if (!is_dir($dir)) @mkdir($dir, 0750, true);
+    if (!is_dir($dir)) return false;
+    $id = bin2hex(random_bytes(8));
     $payload = [
+        'key' => $task,
         'id' => $id,
-        'job' => 'step4_purge_channel',
-        'args' => ['key' => $task],
-        'role' => 'internal',
-        'attempt' => 0,
-        'not_before' => 0,
+        'at' => time(),
+        'source' => 'routine-step4',
     ];
-    $dest = rtrim($qdir, '/') . '/' . time() . '-step4_purge_channel-' . $id . '.json';
-    return @file_put_contents($dest . '.tmp', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false
+    $dest = rtrim($dir, '/') . '/' . time() . '-' . $task . '-' . $id . '.json';
+    $ok = @file_put_contents($dest . '.tmp', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false
+        && @chmod($dest . '.tmp', 0640)
         && @rename($dest . '.tmp', $dest);
+    return $ok;
 }
 
 /** یک درخواست؛ false یعنی شلیک به‌خاطرِ اکانت/کلید/مسلح‌نبودن شکست خورد و بقیهٔ نوبت هم بی‌فایده است. */

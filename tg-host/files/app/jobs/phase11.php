@@ -199,6 +199,20 @@ function tg_button_intake_tick(): void {
             tg_log('chain', 'enqueued button_deliver ' . $key);
         }
     }
+
+    // 4) Step-4 Trainer channel purge requests (dropped by sibling routine-host on Step-4 close)
+    foreach (glob($cvar . '/purge-req/*.json') ?: [] as $pf) {
+        if (count(glob(tg_var('queue') . '/*.json') ?: []) >= TG_QUEUE_CAP) break;
+        $q = @json_decode((string) @file_get_contents($pf), true);
+        @unlink($pf);
+        $key = is_array($q) ? (string) ($q['key'] ?? '') : '';
+        if (!preg_match('/^b[0-9]{1,8}$/', $key)) continue;
+        $id = tg_id();
+        tg_status($id, ['id' => $id, 'job' => 'step4_purge_channel', 'state' => 'queued', 'created_at' => $now, 'role' => 'internal']);
+        tg_write_json(tg_dir(tg_var('queue')) . '/' . $now . '-step4_purge_channel-' . $id . '.json',
+            ['id' => $id, 'job' => 'step4_purge_channel', 'args' => ['key' => $key], 'role' => 'internal', 'attempt' => 0, 'not_before' => 0]);
+        tg_log('chain', 'enqueued step4_purge_channel ' . $key);
+    }
 }
 
 /** Internal job: pull latest unpulled bundle (or specific key) from Telegram → Drive and hand off to control-host. */
