@@ -267,9 +267,49 @@ function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes, ?cal
         elseif (function_exists('r_notify')) r_notify("⚠️ «{$task}» — ثبتِ نهاییِ گامِ ۴ روی main شکست خورد: {$info}");
         return false;
     }
-    if ($notifyFn !== null) $notifyFn($summaryFa);
-    elseif (function_exists('r_notify')) r_notify($summaryFa);
+    $tgQueued = ($ghFn === null) ? sc_enqueue_tg_channel_purge($task) : false;
+    $finalNotice = $tgQueued
+        ? $summaryFa . "\n• کانالِ تلگرامِ ترینر: پاک‌سازیِ پیام‌های بسته در صفِ ۱دقیقه‌ایِ tg-host ثبت شد."
+        : $summaryFa;
+    if ($notifyFn !== null) $notifyFn($finalNotice);
+    elseif (function_exists('r_notify')) r_notify($finalNotice);
     return count($pendingFiles) > count($batch);
+}
+
+/** Enqueue internal step4_purge_channel job on sibling tg-host (picked up within 1 min by tg-host/app/tick.php). */
+function sc_enqueue_tg_channel_purge(string $task, ?string $queueDirOverride = null): bool {
+    if (!preg_match('/^b[0-9]{1,8}$/', $task)) return false;
+    $qdir = $queueDirOverride;
+    if ($qdir === null) {
+        $root = defined('R_ROOT') ? (string) R_ROOT : __DIR__ . '/..';
+        $real = (string) (realpath($root) ?: $root);
+        $parent = dirname($real);
+        $prefer = str_contains($real, 'hohe1.ir')
+            ? ['tg.hohe1.ir', 'tg.hohedoc.ir']
+            : ['tg.hohedoc.ir', 'tg.hohe1.ir'];
+        foreach ($prefer as $d) {
+            $cand = $parent . '/' . $d . '/var/queue';
+            if (is_dir($cand) || is_dir($parent . '/' . $d . '/var')) {
+                $qdir = $cand;
+                break;
+            }
+        }
+    }
+    if ($qdir === null || $qdir === '') return false;
+    if (!is_dir($qdir)) @mkdir($qdir, 0700, true);
+    if (!is_dir($qdir)) return false;
+    $id = bin2hex(random_bytes(16));
+    $payload = [
+        'id' => $id,
+        'job' => 'step4_purge_channel',
+        'args' => ['key' => $task],
+        'role' => 'internal',
+        'attempt' => 0,
+        'not_before' => 0,
+    ];
+    $dest = rtrim($qdir, '/') . '/' . time() . '-step4_purge_channel-' . $id . '.json';
+    return @file_put_contents($dest . '.tmp', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false
+        && @rename($dest . '.tmp', $dest);
 }
 
 /** یک درخواست؛ false یعنی شلیک به‌خاطرِ اکانت/کلید/مسلح‌نبودن شکست خورد و بقیهٔ نوبت هم بی‌فایده است. */
