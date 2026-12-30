@@ -11,13 +11,13 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/nightly_openai_runner.php';
 
-/** Resolve a valid active Gemini API model slug (remaps deprecated gemini-2.5-flash to gemini-helium). */
+/** Resolve a valid active Gemini API model slug (remaps deprecated gemini-2.5-flash to gemini-4-neon). */
 function rt_sc_gemini_model(string $rawModel): string {
     $m = trim($rawModel);
     if ($m !== '' && strtolower($m) !== 'gemini-2.5-flash' && preg_match('/^gemini-[a-z0-9._-]+$/i', $m)) {
         return $m;
     }
-    return 'gemini-helium';
+    return 'gemini-4-neon';
 }
 
 /** Parse Gemini JSON response safely (strips optional ```json fences). */
@@ -162,7 +162,8 @@ function rt_session_command_gemini_run(
         'systemInstruction' => ['parts' => [['text' => $sysPrompt]]],
         'contents' => [['role' => 'user', 'parts' => [['text' => $userPrompt]]]],
         'generationConfig' => [
-            'maxOutputTokens' => 4096,
+            'maxOutputTokens' => 8192,
+            'thinkingConfig' => ['thinkingLevel' => 'MEDIUM'],
             'responseMimeType' => 'application/json',
         ],
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -181,7 +182,7 @@ function rt_session_command_gemini_run(
         $ch = curl_init($targetUrl);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 45,
+            CURLOPT_TIMEOUT => 60,
             CURLOPT_POST => true,
             CURLOPT_HTTPHEADER => $hdrs,
             CURLOPT_POSTFIELDS => $reqBody,
@@ -193,8 +194,8 @@ function rt_session_command_gemini_run(
     };
 
     [$code, $respBody] = $callGemini($url);
-    if ($code === 404 && $model !== 'gemini-3.5-flash-lite') {
-        $model = 'gemini-3.5-flash-lite';
+    if ($code === 404 && $model !== 'gemini-helium') {
+        $model = 'gemini-helium';
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
         [$code, $respBody] = $callGemini($url);
     }
