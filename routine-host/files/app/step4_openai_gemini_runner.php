@@ -191,7 +191,7 @@ function rt_step4_openai_gemini_run(
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $gemMgrHdrs = ['Content-Type: application/json', 'x-goog-api-key: ' . $gemToken, 'User-Agent: routine-hohedoc-step4-fallback'];
         [$gmc, $gmb] = $geminiHttpFn !== null ? $geminiHttpFn($gemMgrUrl, $gemMgrHdrs, $gemMgrBody) : rt_step4_http_post($gemMgrUrl, $gemMgrHdrs, $gemMgrBody, 45);
-        if ((int) $gmc === 503 && strtolower($gemModel) !== 'gemini-4-hydrogen') {
+        if (((int) $gmc === 503 || (int) $gmc === 429) && strtolower($gemModel) !== 'gemini-4-hydrogen') {
             $gemModel = 'gemini-4-hydrogen';
             $gemMgrUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$gemModel}:generateContent";
             [$gmc, $gmb] = $geminiHttpFn !== null ? $geminiHttpFn($gemMgrUrl, $gemMgrHdrs, $gemMgrBody) : rt_step4_http_post($gemMgrUrl, $gemMgrHdrs, $gemMgrBody, 45);
@@ -218,28 +218,45 @@ function rt_step4_openai_gemini_run(
     }
 
     if (!$usedGeminiFallback) {
-        if ($oc === 429) {
+        if ($oc === 429 && $gemToken !== '') {
+            // Both Codex and Gemini hit 429 quota limits -> deterministic factual audit fallback so closing a finished bundle is never blocked by AI quota
+            $usedGeminiFallback = true;
+            $finalModel = 'deterministic-quota-fallback';
+            $sessionId = 'deterministic-' . $runId;
+            $parsed = [
+                'slipped_node' => 'none',
+                'summary' => "بستهٔ {$key} با پشتیبانِ قطعی (بدونِ API در زمانِ سقفِ مصرفِ ۴۲۹ کدکس و جمنای) بسته شد.",
+                'recommendations' => ['در صورتِ نیاز به ممیزیِ کیفیِ عمیق‌تر، پس از بازشدنِ سهمیهٔ API گزارشِ ۴٫۷ بازبینی شود.'],
+                'activation_pending' => [],
+                'effectiveness_report_md' => "# گزارشِ بستنِ بستهٔ {$key} (پشتیبانِ قطعیِ ۴۲۹)\n\n"
+                    . "- **علتِ حالتِ قطعی:** هر دو اکانتِ `{$alias}` و پشتیبانِ جمنای در لحظهٔ بستن خطای سقفِ مصرف (`HTTP 429`) دادند.\n"
+                    . "- **قفلِ نگهداشتِ Drive:** " . ($ideaKeepDrive ? 'بله (ویدیوی ایده نگه داشته شد)' : 'خیر (در صفِ پاک‌سازیِ درایو ثبت شد)') . "\n"
+                    . "- **چتِ تلگرامِ استخراج‌شده از ایندکس:** " . ($chatQuery !== '' ? $chatQuery : 'ثبت‌نشده') . "\n"
+                    . "- **یادآوریِ صداقت:** ممیزیِ متنیِ AI به‌خاطرِ سقفِ مصرفِ ۴۲۹ انجام نشد؛ بستن و بایگانیِ بسته در مخزن به‌صورتِ کامل و امن ثبت شد.\n",
+            ];
+            if (function_exists('r_log')) r_log("step4-hybrid {$runId}: both Codex and Gemini hit 429 -> deterministic closure fallback used");
+        } elseif ($oc === 429) {
             return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} در گامِ ۴ (429)", 'code' => 429, 'retry' => 3600];
-        }
-        if ($oc < 200 || $oc >= 300 || !is_string($ob)) {
+        } elseif ($oc < 200 || $oc >= 300 || !is_string($ob)) {
             return ['state' => 'pack', 'why' => "پاسخِ خطای OpenAI در گامِ ۴ (HTTP {$oc})"];
-        }
-        rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? 'codex'), $oaiModel, 'trainer.step4', $ob);
-        $oj = json_decode($ob, true);
-        $sessionId = (string) ($oj['id'] ?? '');
-        $rawText = trim((string) ($oj['output_text'] ?? ''));
-        if ($rawText === '' && is_array($oj['output'] ?? null)) {
-            foreach ($oj['output'] as $item) {
-                if (!is_array($item)) continue;
-                foreach (($item['content'] ?? []) as $c) {
-                    if (is_array($c) && isset($c['text'])) $rawText .= $c['text'];
+        } else {
+            rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? 'codex'), $oaiModel, 'trainer.step4', $ob);
+            $oj = json_decode($ob, true);
+            $sessionId = (string) ($oj['id'] ?? '');
+            $rawText = trim((string) ($oj['output_text'] ?? ''));
+            if ($rawText === '' && is_array($oj['output'] ?? null)) {
+                foreach ($oj['output'] as $item) {
+                    if (!is_array($item)) continue;
+                    foreach (($item['content'] ?? []) as $c) {
+                        if (is_array($c) && isset($c['text'])) $rawText .= $c['text'];
+                    }
                 }
+                $rawText = trim($rawText);
             }
-            $rawText = trim($rawText);
-        }
-        $parsed = $parseJsonObj($rawText);
-        if (!is_array($parsed) || trim((string) ($parsed['effectiveness_report_md'] ?? '')) === '') {
-            return ['state' => 'pack', 'why' => 'خروجیِ JSON ممیزیِ گامِ ۴ ناقص بود'];
+            $parsed = $parseJsonObj($rawText);
+            if (!is_array($parsed) || trim((string) ($parsed['effectiveness_report_md'] ?? '')) === '') {
+                return ['state' => 'pack', 'why' => 'خروجیِ JSON ممیزیِ گامِ ۴ ناقص بود'];
+            }
         }
     }
 

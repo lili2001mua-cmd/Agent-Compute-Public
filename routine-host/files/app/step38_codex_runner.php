@@ -324,7 +324,7 @@ function rt_step38_call_gemini(string $token, string $model, string $instruction
     if ($code === 0) {
         [$code, $respBody] = $doCall($usedModel, 'LOW');
     }
-    if ($code === 503 && strtolower($usedModel) !== 'gemini-4-hydrogen') {
+    if (($code === 503 || $code === 429) && strtolower($usedModel) !== 'gemini-4-hydrogen') {
         $usedModel = 'gemini-4-hydrogen';
         [$code, $respBody] = $doCall($usedModel, 'MEDIUM');
     }

@@ -233,9 +233,9 @@ function rt_session_command_gemini_run(
         // Timeout or transient drop at MEDIUM thinking -> fast retry at LOW thinking
         [$code, $respBody] = $callGemini($url, $makeReqBody('LOW'));
     }
-    if ($code === 503) {
-        // Temporary high-demand spike on primary model -> brief pause + fallback to gemini-4-hydrogen (free+paid)
-        if ($gemFn === null) sleep(3);
+    if ($code === 503 || $code === 429) {
+        // High-demand spike (503) or per-model free-tier cap (429) -> switch to sibling Gemini model's separate quota
+        if ($gemFn === null && $code === 503) sleep(3);
         $fallbackModel = ($model === 'gemini-4-hydrogen') ? 'gemini-helium' : 'gemini-4-hydrogen';
         $model = $fallbackModel;
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
