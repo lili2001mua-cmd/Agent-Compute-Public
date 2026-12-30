@@ -266,8 +266,90 @@ function rt_step38_call_openai(string $url, string $token, string $model, string
     return [$code, is_string($respBody) ? $respBody : ''];
 }
 
+/** Resolve active Gemini fallback model (remaps deprecated gemini-2.5-flash to gemini-helium). */
+function rt_step38_gemini_model(string $rawModel): string {
+    $m = trim($rawModel);
+    if ($m !== '' && strtolower($m) !== 'gemini-2.5-flash' && preg_match('/^gemini-[a-z0-9._-]+$/i', $m)) {
+        return $m;
+    }
+    return 'gemini-helium';
+}
+
+/** Extract concise OpenAI error code/type (e.g. insufficient_quota vs rate_limit_exceeded). */
+function rt_step38_openai_err_detail(string $respBody): string {
+    $j = @json_decode($respBody, true);
+    if (!is_array($j) || !is_array($j['error'] ?? null)) return '';
+    $err = $j['error'];
+    $code = trim((string) ($err['code'] ?? $err['type'] ?? ''));
+    return $code !== '' ? " [{$code}]" : '';
+}
+
+/** Call Gemini API as fallback for Step 3.8 (with automatic 503 fallback to gemini-4-hydrogen and LOW retry on timeout). */
+function rt_step38_call_gemini(string $token, string $model, string $instructions, string $input, ?callable $gemFn = null): array {
+    $doCall = function (string $m, string $thinking) use ($token, $instructions, $input, $gemFn): array {
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$m}:generateContent";
+        $reqBody = (string) json_encode([
+            'systemInstruction' => ['parts' => [['text' => $instructions]]],
+            'contents' => [['role' => 'user', 'parts' => [['text' => $input]]]],
+            'generationConfig' => [
+                'maxOutputTokens' => 8192,
+                'thinkingConfig' => ['thinkingLevel' => $thinking],
+            ],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $hdrs = [
+            'Content-Type: application/json',
+            'x-goog-api-key: ' . $token,
+            'User-Agent: routine-hohedoc-step38',
+        ];
+        if ($gemFn !== null) {
+            [$c, $b] = $gemFn($url, $hdrs, $reqBody);
+            return [(int) $c, is_string($b) ? $b : ''];
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 45,
+            CURLOPT_POST => true,
+            CURLOPT_HTTPHEADER => $hdrs,
+            CURLOPT_POSTFIELDS => $reqBody,
+        ]);
+        $b = curl_exec($ch);
+        $c = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        return [$c, is_string($b) ? $b : ''];
+    };
+
+    $usedModel = $model;
+    [$code, $respBody] = $doCall($usedModel, 'MEDIUM');
+    if ($code === 0) {
+        [$code, $respBody] = $doCall($usedModel, 'LOW');
+    }
+    if ($code === 503 && strtolower($usedModel) !== 'gemini-4-hydrogen') {
+        $usedModel = 'gemini-4-hydrogen';
+        [$code, $respBody] = $doCall($usedModel, 'MEDIUM');
+    }
+    $text = '';
+    if ($code >= 200 && $code < 300) {
+        $j = @json_decode($respBody, true);
+        if (is_array($j)) {
+            $parts = $j['candidates'][0]['content']['parts'] ?? [];
+            if (is_array($parts)) {
+                $buf = [];
+                foreach ($parts as $p) {
+                    if (is_array($p) && empty($p['thought']) && isset($p['text']) && is_string($p['text'])) {
+                        $buf[] = $p['text'];
+                    }
+                }
+                $text = trim(implode("\n", $buf));
+            }
+        }
+    }
+    return [$code, $respBody, $usedModel, $text];
+}
+
 /**
- * Execute Step 3.8 (Future Routing Test + Active discipline-monitor) via Codex / OpenAI Responses API.
+ * Execute Step 3.8 (Future Routing Test + Active discipline-monitor) via Codex / OpenAI Responses API,
+ * with optional automatic fallback to Gemini helper (acct-gemini-main) on Codex 429/5xx.
  * Validates strictly against the PHP port of step38-routing-lock-audit.py before committing to main.
  */
 function rt_step38_codex_run(
@@ -279,13 +361,18 @@ function rt_step38_codex_run(
     string $cvar,
     ?callable $ghFn = null,
     ?callable $oaiFn = null,
-    ?callable $notifyFn = null
+    ?callable $notifyFn = null,
+    ?array $helperCfg = null,
+    ?callable $gemFn = null
 ): array {
     if (!preg_match('/^b[0-9]{1,8}$/', $task)) {
         return ['state' => 'pack', 'why' => "شناسهٔ بسته برای گامِ ۳٫۸ نامعتبر است ({$task})"];
     }
     $token = trim((string) ($sec['token'] ?? ''));
-    if ($token === '') {
+    $gemToken = is_array($helperCfg) ? trim((string) ($helperCfg['sec']['token'] ?? '')) : '';
+    $gemAlias = is_array($helperCfg) ? trim((string) ($helperCfg['alias'] ?? 'acct-gemini-main')) : 'acct-gemini-main';
+    $gemModel = rt_step38_gemini_model(is_array($helperCfg) ? (string) ($helperCfg['model'] ?? '') : '');
+    if ($token === '' && $gemToken === '') {
         return ['state' => 'pack', 'why' => "کلیدِ OpenAI API برای {$alias} در گاوصندوقِ هاست نیست"];
     }
 
@@ -297,10 +384,10 @@ function rt_step38_codex_run(
     $url = trim((string) ($sec['url'] ?? ''));
     if ($url === '') $url = 'https://api.openai.com/v1/responses';
 
-    $notify = function (string $msg) use ($notifyFn, $oaiFn): void {
+    $notify = function (string $msg) use ($notifyFn, $oaiFn, $gemFn): void {
         if ($notifyFn !== null) {
             $notifyFn($msg);
-        } elseif ($oaiFn === null && function_exists('r_notify')) {
+        } elseif ($oaiFn === null && $gemFn === null && function_exists('r_notify')) {
             r_notify($msg);
         }
     };
@@ -388,44 +475,78 @@ function rt_step38_codex_run(
         . "=== وضعیتِ بسته (status.json) ===\n" . mb_substr($statusRaw, 0, 3000) . "\n\n"
         . "=== نقشهٔ مسیریابیِ Assistant-Discovery ===\n" . mb_substr($routingDigest, 0, 9000);
 
-    // 3) Call Codex with up to 1 automatic self-repair retry if validator flags any error
+    // 3) Call Codex (or automatic Gemini fallback on Codex 429/5xx) with up to 1 self-repair retry
     $step38Doc = null;
     $summaryFa = '';
     $lastErrors = [];
-    $lastRespBody = '';
     $attemptInput = $userInput;
+    $usedGeminiFallback = ($token === '' && $gemToken !== '');
+    $codexFallbackReason = ($token === '') ? 'no_openai_key' : '';
+    $activeAlias = $usedGeminiFallback ? $gemAlias : $alias;
+    $activeModel = $usedGeminiFallback ? $gemModel : $model;
 
     for ($attempt = 1; $attempt <= 2; $attempt++) {
-        [$code, $respBody] = rt_step38_call_openai($url, $token, $model, $sysInstructions, $attemptInput, $oaiFn);
-        if ($code === 429) {
-            return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} (429)", 'code' => 429, 'retry' => 3600];
+        $rawText = '';
+        if (!$usedGeminiFallback) {
+            [$code, $respBody] = rt_step38_call_openai($url, $token, $model, $sysInstructions, $attemptInput, $oaiFn);
+            $codexTransient = ($code === 429 || $code >= 500 || $code === 0);
+            if ($codexTransient && $gemToken !== '') {
+                $detail = rt_step38_openai_err_detail($respBody);
+                $usedGeminiFallback = true;
+                $codexFallbackReason = "HTTP {$code}{$detail}";
+                $activeAlias = $gemAlias;
+                $activeModel = $gemModel;
+                if (function_exists('r_log')) {
+                    r_log("step38 {$runId}: codex {$codexFallbackReason} -> switching to Gemini fallback ({$gemModel})");
+                }
+            } elseif ($code === 429) {
+                $detail = rt_step38_openai_err_detail($respBody);
+                return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} (429{$detail})", 'code' => 429, 'retry' => 3600];
+            } elseif ($code === 401 || $code === 403) {
+                return ['state' => 'pack', 'why' => "کلیدِ OpenAI API برای {$alias} رد شد (HTTP {$code})"];
+            } elseif ($code < 200 || $code >= 300) {
+                return ['state' => 'pack', 'why' => "پاسخِ خطا از OpenAI API برای {$alias} (HTTP {$code})"];
+            } else {
+                if (function_exists('rt_ai_record_usage')) {
+                    rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? 'codex'), $model, 'trainer.step38_routing', $respBody);
+                }
+                $decoded = json_decode($respBody, true);
+                $rawText = is_array($decoded) ? rt_nightly_extract_response_text($decoded) : '';
+            }
         }
-        if ($code === 401 || $code === 403) {
-            return ['state' => 'pack', 'why' => "کلیدِ OpenAI API برای {$alias} رد شد (HTTP {$code})"];
-        }
-        if ($code < 200 || $code >= 300) {
-            return ['state' => 'pack', 'why' => "پاسخِ خطا از OpenAI API برای {$alias} (HTTP {$code})"];
-        }
-        $lastRespBody = $respBody;
-        if (function_exists('rt_ai_record_usage')) {
-            rt_ai_record_usage($cvar, $alias, (string) ($acct['provider'] ?? 'codex'), $model, 'trainer.step38_routing', $respBody);
-        }
-        $decoded = json_decode($respBody, true);
-        $rawText = is_array($decoded) ? rt_nightly_extract_response_text($decoded) : '';
-        $parsed = rt_step38_parse_json($rawText);
 
+        if ($usedGeminiFallback) {
+            [$gCode, $gBody, $gUsedModel, $gText] = rt_step38_call_gemini($gemToken, $gemModel, $sysInstructions, $attemptInput, $gemFn);
+            $activeModel = $gUsedModel;
+            if ($gCode === 429) {
+                return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$gemAlias} پس از پشتیبانِ کدکس (429)", 'code' => 429, 'retry' => 3600];
+            }
+            if ($gCode === 401 || $gCode === 403) {
+                return ['state' => 'pack', 'why' => "کلیدِ Gemini API برای {$gemAlias} رد شد (HTTP {$gCode})"];
+            }
+            if ($gCode < 200 || $gCode >= 300) {
+                return ['state' => 'pack', 'why' => "پاسخِ خطا از Gemini fallback ({$gUsedModel} · HTTP {$gCode})"];
+            }
+            if (function_exists('rt_ai_record_usage')) {
+                rt_ai_record_usage($cvar, $gemAlias, 'gemini', $gUsedModel, 'trainer.step38_routing.fallback', $gBody);
+            }
+            $rawText = $gText;
+        }
+
+        $parsed = rt_step38_parse_json($rawText);
         $candidate = null;
         if (is_array($parsed)) {
             $candidate = is_array($parsed['step38'] ?? null) ? $parsed['step38'] : $parsed;
             $summaryFa = trim((string) ($parsed['summary_fa'] ?? ''));
         }
         if (!is_array($candidate)) {
-            $lastErrors = ['invalid-json: خروجیِ کدکس JSON معتبر نبود.'];
+            $lastErrors = ['invalid-json: خروجیِ مدل JSON معتبر نبود.'];
         } else {
-            // Ensure bundle & metadata are canonical
             $candidate['bundle'] = $task;
-            if (empty($candidate['tested_at_utc'])) $candidate['tested_at_utc'] = $nowIso;
-            if (empty($candidate['executed_by'])) $candidate['executed_by'] = "{$alias} ({$model})";
+            $candidate['tested_at_utc'] = $nowIso;
+            $candidate['executed_by'] = $usedGeminiFallback
+                ? "{$activeAlias} ({$activeModel}, codex-fallback: {$codexFallbackReason})"
+                : "{$activeAlias} ({$activeModel})";
             $lastErrors = rt_step38_verify_data($candidate, $knownLocks);
             if (empty($lastErrors)) {
                 $step38Doc = $candidate;
@@ -441,21 +562,26 @@ function rt_step38_codex_run(
         return ['state' => 'pack', 'why' => 'خروجیِ گامِ ۳٫۸ از گاردِ step38-routing-lock-audit رد شد: ' . implode(' ; ', array_slice($lastErrors, 0, 3))];
     }
 
-    // 4) Build concise Persian summary if Codex left summary_fa empty
+    // 4) Build concise Persian summary if left empty, and prepend transparent fallback note if Gemini covered Codex
+    $dm = $step38Doc['discipline_monitor'] ?? [];
+    $lockId = (string) ($dm['lock_id'] ?? STEP38_LOCK_ID);
+    $verdict = (string) ($dm['verdict'] ?? 'locked');
+    $lvl = (int) ($dm['enforcement_level'] ?? 3);
+    $scCount = is_array($step38Doc['scenarios'] ?? null) ? count($step38Doc['scenarios']) : 3;
+    $runnerLabelFa = $usedGeminiFallback
+        ? "پشتیبانِ جمنای ({$activeModel} · جایگزینِ کدکس در {$codexFallbackReason})"
+        : "کدکس ({$activeModel})";
+
     if ($summaryFa === '') {
-        $dm = $step38Doc['discipline_monitor'] ?? [];
-        $lockId = (string) ($dm['lock_id'] ?? STEP38_LOCK_ID);
-        $verdict = (string) ($dm['verdict'] ?? 'locked');
-        $lvl = (int) ($dm['enforcement_level'] ?? 3);
-        $scCount = is_array($step38Doc['scenarios'] ?? null) ? count($step38Doc['scenarios']) : 3;
-        $summaryFa = "✅ پایانِ گامِ ۳٫۸ ({$task}) توسطِ کدکس ({$model}):\n"
+        $summaryFa = "✅ پایانِ گامِ ۳٫۸ ({$task}) توسطِ {$runnerLabelFa}:\n"
             . "• آزمونِ مسیریابیِ آینده: {$scCount} از {$scCount} سناریو سبز (هدف: `{$step38Doc['target_agent']}`).\n"
             . "• حضورِ فعالِ `discipline-monitor`: حکم `{$verdict}` (سطحِ الزام {$lvl} · قفل: `{$lockId}`).\n"
             . "• پروندهٔ `Memory-Workflow/upgrade-routing-tests/{$task}/step38-routing-test.json` با گاردِ ماشینیِ گامِ ۳٫۸ سبز و روی `main` ثبت شد.";
+    } elseif ($usedGeminiFallback && !str_contains($summaryFa, 'جمنای')) {
+        $summaryFa = "ℹ️ کدکس در دسترس نبود ({$codexFallbackReason})؛ اجرا با پشتیبانِ جمنای ({$activeModel}) و گاردِ کاملِ گامِ ۳٫۸ انجام شد.\n" . $summaryFa;
     }
-    $dm = $step38Doc['discipline_monitor'] ?? [];
-    $shortCursor = "✅ گامِ ۳٫۸ ({$task}) سبز شد — ۳ سناریو pass · قفلِ discipline-monitor: "
-        . (string) ($dm['verdict'] ?? 'locked') . ' (' . (string) ($dm['lock_id'] ?? STEP38_LOCK_ID) . ").";
+
+    $shortCursor = "✅ گامِ ۳٫۸ ({$task}) سبز شد — {$scCount} سناریو pass · قفل: {$verdict} ({$lockId}).";
 
     // 5) Prepare atomic commit to main
     $changes = [];
@@ -467,7 +593,7 @@ function rt_step38_codex_run(
         $d['status'] = 'done';
         $d['handled_utc'] = $nowIso;
         $d['handled_by'] = $runId;
-        $d['handled_via'] = "{$alias} ({$model})";
+        $d['handled_via'] = "{$activeAlias} ({$activeModel})";
         $d['handled_note'] = $idx === 0 ? mb_substr($shortCursor, 0, 220) : 'تکراری؛ همراه با فرمانِ اصلیِ گامِ ۳٫۸ پردازش شد';
         $changes[$bf['path']] = json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
     }
@@ -478,7 +604,7 @@ function rt_step38_codex_run(
         'cursor' => $shortCursor,
         'holder' => null,
         'updated_utc' => $nowIso,
-        'executor' => $alias,
+        'executor' => $activeAlias,
         'last_command_file' => $primary !== null ? $primary['name'] : (string) ($state['last_command_file'] ?? ''),
         'last_command_handled_utc' => $nowIso,
         'doc_gate_deferred' => false,
@@ -491,14 +617,14 @@ function rt_step38_codex_run(
     if ($primary !== null) {
         $entries[] = json_encode([
             'ts' => $nowIso,
-            'actor' => $alias,
+            'actor' => $activeAlias,
             'kind' => 'command',
             'text' => "[inbox: {$primary['name']}] {$cmdText} (run={$runId})",
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
     $entries[] = json_encode([
         'ts' => $nowIso,
-        'actor' => $alias,
+        'actor' => $activeAlias,
         'kind' => 'result',
         'text' => $summaryFa,
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -506,7 +632,7 @@ function rt_step38_codex_run(
     $changes["{$base}/log.jsonl"] = $newLog;
 
     $newHandoff = "# دست‌به‌دستِ کارِ {$task}\n\n"
-        . "- **آخرین اجرا:** `{$runId}` · مجری: `{$alias}` (`{$model}`) · زمانِ UTC: `{$nowIso}`\n"
+        . "- **آخرین اجرا:** `{$runId}` · مجری: `{$activeAlias}` (`{$activeModel}`) · زمانِ UTC: `{$nowIso}`\n"
         . "- **وضعیت:** `idle` · مرحله: `3.8-routing-test`\n"
         . "- **پروندهٔ گامِ ۳٫۸:** `{$step38Path}` (سبز)\n\n"
         . "## خلاصهٔ نتیجه\n\n{$summaryFa}\n";
@@ -517,26 +643,30 @@ function rt_step38_codex_run(
         'job' => 'step38-routing',
         'run_id' => $runId,
         'task' => $task,
-        'executor' => $alias,
-        'model' => $model,
+        'executor' => $activeAlias,
+        'model' => $activeModel,
+        'fallback' => $usedGeminiFallback,
         'step38_path' => $step38Path,
         'at_utc' => $nowIso,
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
 
-    $commitMsg = "step38 {$task}: ثبتِ آزمونِ مسیریابی و قفل‌ساز توسطِ کدکس ({$model}) [skip ci]\n\nEmployee-Type: codex\nWriter: discipline-monitor · codex-cli\nVia: api";
+    $empTrailer = $usedGeminiFallback ? 'Employee-Type: gemini' : 'Employee-Type: codex';
+    $writerTrailer = $usedGeminiFallback ? 'Writer: discipline-monitor · gemini-cli' : 'Writer: discipline-monitor · codex-cli';
+    $commitMsg = "step38 {$task}: ثبتِ آزمونِ مسیریابی و قفل‌ساز توسطِ {$runnerLabelFa} [skip ci]\n\n{$empTrailer}\n{$writerTrailer}\nVia: api";
     [$ok, $info] = rt_nightly_gh_commit($repoFull, $changes, $commitMsg, $ghFn);
     if (!$ok) {
         return ['state' => 'pack', 'why' => "ثبتِ پروندهٔ گامِ ۳٫۸ در گیت‌هاب شکست خورد ({$info})"];
     }
 
-    $notify("✅ «{$task}» — گامِ ۳٫۸ توسطِ کدکس ({$model}) سبز و ثبت شد.\n{$shortCursor}");
+    $notify("✅ «{$task}» — گامِ ۳٫۸ توسطِ {$runnerLabelFa} سبز و ثبت شد.\n{$shortCursor}");
 
     return [
         'state' => 'fired',
-        'via' => "{$alias} (step38_codex_runner:{$model})",
+        'via' => "{$activeAlias} (step38_codex_runner:" . ($usedGeminiFallback ? "gemini-fallback:{$activeModel}" : $activeModel) . ")",
         'fired_at' => time(),
         'session' => $runId,
         'commit' => $info,
         'step38_path' => $step38Path,
+        'fallback' => $usedGeminiFallback,
     ];
 }

@@ -204,10 +204,38 @@ $alwaysBadOai = fn(string $u, array $h, string $b): array => [200, json_encode([
 $resFail = rt_step38_codex_run('b9491', 'sc-b9491-test2', 'acct-codex-trainer', ['model' => 'gpt-4.1'], ['token' => 'sk-test'], sys_get_temp_dir(), $mockGh2, $alwaysBadOai, fn($m) => null);
 t_ok(($resFail['state'] ?? '') === 'pack' && empty($committed2), 'zero-bypass: invalid output never commits to main');
 
-// 5) Strict 429 rate-limit handling
-$rlOai = fn(string $u, array $h, string $b): array => [429, '{"error":"rate_limit"}'];
+// 5) Strict 429 rate-limit handling (without helper) includes OpenAI error detail
+$rlOai = fn(string $u, array $h, string $b): array => [429, '{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}'];
 $resRl = rt_step38_codex_run('b9491', 'sc-b9491-test3', 'acct-codex-trainer', ['model' => 'gpt-4.1'], ['token' => 'sk-test'], sys_get_temp_dir(), $mockGh, $rlOai, fn($m) => null);
-t_ok(($resRl['state'] ?? '') === 'pack' && ($resRl['code'] ?? 0) === 429, '429 returns strict cooldown pack');
+t_ok(($resRl['state'] ?? '') === 'pack' && ($resRl['code'] ?? 0) === 429 && str_contains((string) ($resRl['why'] ?? ''), 'insufficient_quota'), '429 without helper returns strict cooldown pack with OpenAI error code');
+
+// 6) Codex 429 -> automatic Gemini fallback (with 503 -> gemini-4-hydrogen) + strict audit + commit
+$gemCalls = 0;
+$gemUrls = [];
+$mockGem = function (string $url, array $hdrs, string $body) use (&$gemCalls, &$gemUrls): array {
+    $gemCalls++;
+    $gemUrls[] = $url;
+    if ($gemCalls === 1) {
+        return [503, '{"error":{"code":503,"message":"high demand"}}'];
+    }
+    $txt = json_encode(['step38' => sample_good_step38(), 'summary_fa' => '✅ گامِ ۳٫۸ با پشتیبانِ جمنای سبز شد.'], JSON_UNESCAPED_UNICODE);
+    return [200, json_encode(['candidates' => [['content' => ['parts' => [['text' => $txt]]]]]], JSON_UNESCAPED_UNICODE)];
+};
+$fbCommitted = [];
+$fbCommitMsg = '';
+$mockGhFb = function (string $m, string $p, $b = null, string $a = 'application/vnd.github+json') use ($mockGh, &$fbCommitted, &$fbCommitMsg): array {
+    if ($m === 'POST' && str_contains($p, '/git/commits')) $fbCommitMsg = (string) ($b['message'] ?? '');
+    if ($m === 'POST' && str_contains($p, '/git/trees')) {
+        foreach (($b['tree'] ?? []) as $it) $fbCommitted[] = $it['path'];
+    }
+    return $mockGh($m, $p, $b, $a);
+};
+$helperCfg = ['alias' => 'acct-gemini-main', 'provider' => 'gemini', 'model' => 'gemini-helium', 'sec' => ['token' => 'AIza-test']];
+$resFb = rt_step38_codex_run('b9491', 'sc-b9491-test4', 'acct-codex-trainer', ['model' => 'gpt-4.1'], ['token' => 'sk-test'], sys_get_temp_dir(), $mockGhFb, $rlOai, fn($m) => null, $helperCfg, $mockGem);
+t_ok(($resFb['state'] ?? '') === 'fired' && !empty($resFb['fallback']), 'Codex 429 falls back automatically to Gemini helper');
+t_ok($gemCalls === 2 && str_contains($gemUrls[1], 'gemini-4-hydrogen'), 'Gemini fallback handles 503 via gemini-4-hydrogen');
+t_ok(in_array('Memory-Workflow/upgrade-routing-tests/b9491/step38-routing-test.json', $fbCommitted, true), 'Gemini fallback commits validated step38-routing-test.json');
+t_ok(str_contains($fbCommitMsg, 'Employee-Type: gemini') && str_contains($fbCommitMsg, 'Writer: discipline-monitor · gemini-cli'), 'Gemini fallback commit uses Gemini + discipline-monitor trailers');
 
 echo "\nSUMMARY: {$pass} passed, {$fail} failed\n";
 exit($fail > 0 ? 1 : 0);

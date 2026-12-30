@@ -293,7 +293,8 @@ function rt_ai_dispatch_openai_api(string $processKey, string $jobId, string $ru
     if ($httpFn === null && ($processKey === 'trainer.step38_routing' || $jobId === 'step38-routing') && is_file(__DIR__ . '/step38_codex_runner.php')) {
         require_once __DIR__ . '/step38_codex_runner.php';
         if (function_exists('rt_step38_codex_run')) {
-            return rt_step38_codex_run((string) ($basePayload['task'] ?? $basePayload['key'] ?? ''), $runId, $alias, $acct, $sec, $cvar);
+            $hCfg = is_array($basePayload['_helper_cfg'] ?? null) ? $basePayload['_helper_cfg'] : null;
+            return rt_step38_codex_run((string) ($basePayload['task'] ?? $basePayload['key'] ?? ''), $runId, $alias, $acct, $sec, $cvar, null, null, null, $hCfg);
         }
     }
     if ($httpFn === null && ($processKey === 'trainer.step3_mapping' || $processKey === 'trainer.one_button_to_step3' || $jobId === 'step3-bundle') && is_file(__DIR__ . '/step3_openai_gemini_runner.php')) {
