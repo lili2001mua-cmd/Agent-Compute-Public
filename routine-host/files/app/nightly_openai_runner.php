@@ -184,7 +184,15 @@ function rt_nightly_openai_run(
     if ($url === '') $url = 'https://api.openai.com/v1/responses';
     $model = function_exists('rt_ai_openai_model') ? rt_ai_openai_model((string) ($acct['model'] ?? '')) : 'gpt-4.1';
 
-    // 1. Find latest nightly run file on Agent-Project-Backup main
+    // 1. Resolve target Tehran date (from runId YYYYMMDD if present, else current Tehran date)
+    $targetDate = '';
+    if (preg_match('/-(\d{4})(\d{2})(\d{2})(?:-|$)/', $runId, $rm)) {
+        $targetDate = "{$rm[1]}-{$rm[2]}-{$rm[3]}";
+    } else {
+        $targetDate = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y-m-d');
+    }
+
+    // Find latest nightly run file on Agent-Project-Backup main
     [$lc, $list] = rt_nightly_gh('GET', "/repos/{$repoFull}/contents/Memory-Workflow/nightly-pool/runs?ref=main", null, 'application/vnd.github+json', $ghFn);
     if ($lc !== 200 || !is_array($list)) {
         return ['state' => 'pack', 'why' => "فهرستِ شب‌های nightly-pool خوانده نشد (GitHub HTTP {$lc})"];
@@ -195,7 +203,10 @@ function rt_nightly_openai_run(
         if (preg_match('/^([0-9]{4}-[0-9]{2}-[0-9]{2})\.json$/', $n, $m)) $dates[] = $m[1];
     }
     sort($dates);
-    $latestDate = $dates ? end($dates) : gmdate('Y-m-d');
+    $latestDate = $dates ? end($dates) : '';
+    if ($latestDate === '' || $latestDate < $targetDate) {
+        return ['state' => 'pack', 'why' => "برنامهٔ شبِ {$targetDate} (runs/{$targetDate}.json) هنوز ساخته نشده است؛ آخرین فایلِ موجود " . ($latestDate !== '' ? $latestDate : 'ندارد') . ' — nightly_openai_runner فقط گامِ ۲ را روی شبِ برنامه‌ریزی‌شده اجرا می‌کند'];
+    }
     $rawRun = rt_nightly_gh_raw($repoFull, "Memory-Workflow/nightly-pool/runs/{$latestDate}.json", $ghFn);
     $run = is_string($rawRun) ? json_decode($rawRun, true) : null;
 
@@ -204,7 +215,7 @@ function rt_nightly_openai_run(
     $failedKeys = [];
     $lastRespId = '';
 
-    // 2. If latest night is already delivered, write done marker cleanly without spending OpenAI tokens
+    // 2. If latest night (matching or after targetDate) is already delivered, write done marker cleanly without spending OpenAI tokens
     if (is_array($run) && !empty($run['delivered_utc'])) {
         if ($donePath !== '') {
             $changes[$donePath] = json_encode([

@@ -93,6 +93,13 @@ nr_assert(in_array('Memory-Workflow/nightly-pool/runs/nightly-pool-20261230-0307
 $r429 = rt_nightly_openai_run('nightly-pool-20261230-0307', 'acct-codex-trainer', $acct, $sec, 'Memory-Workflow/nightly-pool/runs/nightly-pool-20261230-0307.done.json', $tmpVar, fn() => [429, '{}'], $ghOpen);
 nr_assert($r429['state'] === 'pack' && ($r429['code'] ?? 0) === 429, 'HTTP 429 stops with cooldown pack');
 
+// 5. Missing today's runs/2026-12-30.json while only 2026-12-29.json is delivered -> MUST return pack, NOT done
+$committedPaths = [];
+$staleCalls = 0;
+$rStale = rt_nightly_openai_run('nightly-pool-20261230-0307', 'acct-codex-trainer', $acct, $sec, 'Memory-Workflow/nightly-pool/runs/nightly-pool-20261230-0307.done.json', $tmpVar, function () use (&$staleCalls) { $staleCalls++; return [200, '{}']; }, $ghDelivered);
+nr_assert($rStale['state'] === 'pack' && $staleCalls === 0 && empty($committedPaths), 'missing today run returns pack without false done commit');
+nr_assert(str_contains((string) ($rStale['why'] ?? ''), '2026-12-30'), 'pack message names missing targetDate');
+
 @unlink($tmpVar . '/ai-token-usage.jsonl');
 @rmdir($tmpVar);
 echo "OK: nightly_openai_runner tests passed ({$pass} assertions)\n";
