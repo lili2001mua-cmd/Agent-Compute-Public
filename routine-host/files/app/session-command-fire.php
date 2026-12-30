@@ -8,7 +8,16 @@
 require_once __DIR__ . '/dispatch.php';
 
 if (!function_exists('f_control_var')) {
-    function f_control_var(): string { return dirname((string) realpath(R_ROOT)) . '/control.hohedoc.ir/var'; }
+    function f_control_var(): string {
+        $parent = dirname((string) realpath(R_ROOT));
+        $prefer = str_contains((string) realpath(R_ROOT), 'hohe1.ir')
+            ? ['control.hohe1.ir', 'control.hohedoc.ir']
+            : ['control.hohedoc.ir', 'control.hohe1.ir'];
+        foreach ($prefer as $d) {
+            if (is_dir($parent . '/' . $d . '/var')) return $parent . '/' . $d . '/var';
+        }
+        return $parent . '/control.hohedoc.ir/var';
+    }
 }
 
 function sc_state(array $s): void {

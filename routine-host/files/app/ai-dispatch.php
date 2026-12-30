@@ -6,6 +6,7 @@
 declare(strict_types=1);
 
 foreach ([
+    dirname((string) realpath(__DIR__ . '/..')) . '/control.hohe1.ir/app/ai-vault.php',
     dirname((string) realpath(__DIR__ . '/..')) . '/control.hohedoc.ir/app/ai-vault.php',
     __DIR__ . '/../../../control-host/files/app/ai-vault.php',
     __DIR__ . '/../../control-host/files/app/ai-vault.php',
@@ -13,9 +14,21 @@ foreach ([
     if (is_file($_ai_vp)) { require_once $_ai_vp; break; }
 }
 
+function rt_ai_control_root(): ?string {
+    $parent = dirname((string) realpath(R_ROOT));
+    $prefer = str_contains((string) realpath(R_ROOT), 'hohe1.ir')
+        ? ['control.hohe1.ir', 'control.hohedoc.ir']
+        : ['control.hohedoc.ir', 'control.hohe1.ir'];
+    foreach ($prefer as $dir) {
+        if (is_dir($parent . '/' . $dir)) return $parent . '/' . $dir;
+    }
+    return null;
+}
+
 function rt_ai_control_var(): string {
-    $sib = dirname((string) realpath(R_ROOT)) . '/control.hohedoc.ir/var';
-    return is_dir($sib) ? $sib : (R_ROOT . '/var');
+    $root = rt_ai_control_root();
+    if ($root !== null && is_dir($root . '/var')) return $root . '/var';
+    return R_ROOT . '/var';
 }
 
 function rt_ai_is_rate_limited(int $httpCode): bool {
@@ -48,13 +61,13 @@ function rt_ai_resolve_process(string $processKey, array $executors, array $cata
     return null;
 }
 
-/** Read master key from sibling control.hohedoc.ir/secrets.php without leaking it. */
+/** Read master key from sibling control.{hohe1,hohedoc}.ir/secrets.php without leaking it. */
 function rt_ai_master_key(): ?string {
-    $ctlSecrets = dirname((string) realpath(R_ROOT)) . '/control.hohedoc.ir/secrets.php';
-    if (is_file($ctlSecrets)) {
-        require_once $ctlSecrets;
+    $root = rt_ai_control_root();
+    if ($root !== null && is_file($root . '/secrets.php')) {
+        require_once $root . '/secrets.php';
     }
-    return ai_vault_master_key();
+    return function_exists('ai_vault_master_key') ? ai_vault_master_key() : null;
 }
 
 /** Find the existing legacy Claude routine key (acct-a) on routine.hohedoc.ir/keys/. */
