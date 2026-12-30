@@ -396,5 +396,6 @@ function rt_session_command_gemini_run(
         'session' => $runId,
         'commit' => $info,
         'next_status' => $nextStatus,
+        'has_more_pending' => count($pendingFiles) > count($batch),
     ];
 }

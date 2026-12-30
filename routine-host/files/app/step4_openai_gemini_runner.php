@@ -164,6 +164,11 @@ function rt_step4_openai_gemini_run(
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $gemMgrHdrs = ['Content-Type: application/json', 'x-goog-api-key: ' . $gemToken, 'User-Agent: routine-hohedoc-step4-fallback'];
         [$gmc, $gmb] = $geminiHttpFn !== null ? $geminiHttpFn($gemMgrUrl, $gemMgrHdrs, $gemMgrBody) : rt_step3_http_post($gemMgrUrl, $gemMgrHdrs, $gemMgrBody, 75);
+        if ((int) $gmc === 503 && strtolower($gemModel) !== 'gemini-4-hydrogen') {
+            $gemModel = 'gemini-4-hydrogen';
+            $gemMgrUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$gemModel}:generateContent";
+            [$gmc, $gmb] = $geminiHttpFn !== null ? $geminiHttpFn($gemMgrUrl, $gemMgrHdrs, $gemMgrBody) : rt_step3_http_post($gemMgrUrl, $gemMgrHdrs, $gemMgrBody, 75);
+        }
         if ((int) $gmc >= 200 && (int) $gmc < 300 && is_string($gmb)) {
             $gmj = json_decode($gmb, true);
             $gmText = '';

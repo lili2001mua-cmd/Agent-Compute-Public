@@ -668,5 +668,6 @@ function rt_step38_codex_run(
         'commit' => $info,
         'step38_path' => $step38Path,
         'fallback' => $usedGeminiFallback,
+        'has_more_pending' => count($pendingFiles) > count($batch),
     ];
 }

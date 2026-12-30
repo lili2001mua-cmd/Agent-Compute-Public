@@ -48,6 +48,96 @@ function r_session_command_fire(): void {
     }
 }
 
+/** Detect whether an inbox command requests Step 4 (close-package / archive-bundle / پاک‌کردن و بستن). */
+function sc_is_step4_command(string $cmdText): bool {
+    if (function_exists('rt_step38_is_command') && rt_step38_is_command($cmdText)) return false;
+    return (bool) preg_match('/(گامِ?\s*(?:۴|4)\b|پاک‌کردن و بستن|close-package|archive-bundle)/u', $cmdText);
+}
+
+/** After trainer.step4 (Phase A) succeeds, mark Step 4 inbox command(s) done, update state.json/log.jsonl, and return true if more pending commands remain. */
+function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes): bool {
+    if (!is_file(__DIR__ . '/nightly_openai_runner.php')) return false;
+    require_once __DIR__ . '/nightly_openai_runner.php';
+    $repoFull = defined('R_PRIVATE_REPO') ? (string) R_PRIVATE_REPO : 'lili2001mua-cmd/Agent-Project-Backup';
+    $base = "Memory-Workflow/live-sessions/{$task}";
+    $inboxPath = "{$base}/inbox";
+    $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+
+    [$ic, $ilist] = rt_nightly_gh('GET', "/repos/{$repoFull}/contents/" . str_replace('%2F', '/', rawurlencode($inboxPath)) . '?ref=main', null, 'application/vnd.github+json');
+    $pendingFiles = [];
+    if ($ic === 200 && is_array($ilist)) {
+        usort($ilist, fn($a, $b) => strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
+        foreach ($ilist as $item) {
+            $name = (string) ($item['name'] ?? '');
+            if (!str_ends_with($name, '.json')) continue;
+            $raw = rt_nightly_gh_raw($repoFull, "{$inboxPath}/{$name}");
+            if ($raw === null) continue;
+            $j = json_decode($raw, true);
+            if (!is_array($j) || (string) ($j['status'] ?? '') !== 'pending') continue;
+            $pendingFiles[] = ['name' => $name, 'path' => "{$inboxPath}/{$name}", 'data' => $j];
+        }
+    }
+    $batch = [];
+    $primary = null;
+    foreach ($pendingFiles as $pf) {
+        $txt = trim((string) ($pf['data']['text'] ?? ''));
+        if (sc_is_step4_command($txt)) {
+            if ($primary === null) $primary = $pf;
+            $batch[] = $pf;
+        }
+    }
+    $branch = (string) ($aiRes['branch'] ?? '');
+    $via = (string) ($aiRes['via'] ?? 'trainer.step4');
+    $keepDrive = !empty($aiRes['idea_keep_drive']) ? 'بله (قفلِ ایده)' : 'خیر';
+    $summaryFa = "✅ فازِ الفِ گامِ ۴ ({$task}) با موفقیت روی شاخهٔ `{$branch}` آماده شد (مجری: {$via}):\n"
+        . "• بازخوردِ گامِ ۳ (`step3-feedback/{$task}.json`)، گزارشِ اثربخشی و درخواستِ بستن (`close-package/pending/{$task}.json`) ثبت شد.\n"
+        . "• نگهداشتِ فایلِ درایو: {$keepDrive} · هیچ حذفِ مخربی روی سرور انجام نشد (آمادهٔ فازِ ب برای بستنِ نهایی).";
+    $shortCursor = "✅ فازِ الفِ گامِ ۴ ({$task}) آماده شد — شاخه: {$branch}";
+
+    $stateRaw = rt_nightly_gh_raw($repoFull, "{$base}/state.json");
+    $state = ($stateRaw !== null) ? (json_decode($stateRaw, true) ?: []) : [];
+    $logRaw = rt_nightly_gh_raw($repoFull, "{$base}/log.jsonl") ?? '';
+
+    $changes = [];
+    foreach ($batch as $idx => $bf) {
+        $d = $bf['data'];
+        $d['status'] = 'done';
+        $d['handled_utc'] = $nowIso;
+        $d['handled_by'] = $runId;
+        $d['handled_via'] = $via;
+        $d['handled_note'] = $idx === 0 ? mb_substr($shortCursor, 0, 220) : 'تکراری؛ همراه با فرمانِ اصلیِ گامِ ۴ پردازش شد';
+        $changes[$bf['path']] = json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
+    }
+    $newState = array_merge($state, [
+        'stage' => '4-close-phase-a',
+        'status' => 'idle',
+        'cursor' => $shortCursor,
+        'holder' => null,
+        'updated_utc' => $nowIso,
+        'executor' => $via,
+        'last_command_file' => $primary !== null ? $primary['name'] : (string) ($state['last_command_file'] ?? ''),
+        'last_command_handled_utc' => $nowIso,
+        'doc_gate_deferred' => false,
+        'handoff_ready_for_session' => false,
+    ]);
+    $changes["{$base}/state.json"] = json_encode($newState, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
+
+    $entries = [];
+    if ($primary !== null) {
+        $entries[] = json_encode(['ts' => $nowIso, 'actor' => $via, 'kind' => 'command', 'text' => "[inbox: {$primary['name']}] " . trim((string) ($primary['data']['text'] ?? '')) . " (run={$runId})"], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+    $entries[] = json_encode(['ts' => $nowIso, 'actor' => $via, 'kind' => 'result', 'text' => $summaryFa], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $changes["{$base}/log.jsonl"] = ($logRaw !== '' && !str_ends_with($logRaw, "\n") ? $logRaw . "\n" : $logRaw) . implode("\n", $entries) . "\n";
+
+    $emp = str_contains($via, 'gemini') ? 'Employee-Type: gemini' : 'Employee-Type: codex';
+    $commitMsg = "live-session {$task}: ثبتِ نتیجهٔ فازِ الفِ گامِ ۴ ({$branch}) [skip ci]\n\n{$emp}\nVia: api";
+    rt_nightly_gh_commit($repoFull, $changes, $commitMsg);
+    if (function_exists('r_notify')) {
+        r_notify($summaryFa);
+    }
+    return count($pendingFiles) > count($batch);
+}
+
 /** یک درخواست؛ false یعنی شلیک به‌خاطرِ اکانت/کلید/مسلح‌نبودن شکست خورد و بقیهٔ نوبت هم بی‌فایده است. */
 function r_session_command_fire_one(string $file, string $task): bool {
     if (!preg_match('/^(b[0-9]{1,8}|t-[a-z0-9-]{1,40})$/', $task)) { @unlink($file); return true; }
@@ -55,10 +145,11 @@ function r_session_command_fire_one(string $file, string $task): bool {
     $runId = 'sc-' . $task . '-' . $d->format('YmdHi');
     $base = ['task' => $task, 'run' => $runId, 'at' => time()];
     // Async sessions (Claude) take several minutes to drain the inbox (300s window);
-    // synchronous on-host Gemini runner finishes in seconds, so a 10s window allows rapid follow-ups (<1 min).
+    // synchronous on-host runners finish in seconds, so a 10s window allows rapid follow-ups (<1 min).
     $fs = @json_decode((string) @file_get_contents(f_control_var() . '/sc-fire-state.json'), true) ?: [];
     $prevVia = (string) ($fs[$task]['via'] ?? '');
-    $coalesceSec = (str_contains($prevVia, 'gemini_session_runner') || str_contains($prevVia, 'step38_codex_runner')) ? 10 : 300;
+    $isFastPrev = str_contains($prevVia, 'gemini_session_runner') || str_contains($prevVia, 'step38_codex_runner') || str_contains($prevVia, 'step4') || str_contains($prevVia, 'gemini-fallback');
+    $coalesceSec = $isFastPrev ? 10 : 300;
     if (($fs[$task]['state'] ?? '') === 'fired' && time() - (int) ($fs[$task]['at'] ?? 0) < $coalesceSec) { return true; }
     $q = json_decode((string) @file_get_contents($file), true) ?: [];
     if ((int) ($q['next_try_at'] ?? 0) > time()) { return true; }
@@ -71,12 +162,17 @@ function r_session_command_fire_one(string $file, string $task): bool {
     if (is_file(__DIR__ . '/ai-dispatch.php')) {
         require_once __DIR__ . '/ai-dispatch.php';
         $isStep38 = false;
+        $isStep4 = false;
         if (preg_match('/^b[0-9]{1,8}$/', $task) && is_file(__DIR__ . '/step38_codex_runner.php')) {
             require_once __DIR__ . '/step38_codex_runner.php';
-            if (function_exists('rt_step38_peek_pending_text') && function_exists('rt_step38_is_command')) {
+            if (function_exists('rt_step38_peek_pending_text')) {
                 $pendingTxt = rt_step38_peek_pending_text($task);
-                if (is_string($pendingTxt) && $pendingTxt !== '' && rt_step38_is_command($pendingTxt)) {
-                    $isStep38 = true;
+                if (is_string($pendingTxt) && $pendingTxt !== '') {
+                    if (function_exists('rt_step38_is_command') && rt_step38_is_command($pendingTxt)) {
+                        $isStep38 = true;
+                    } elseif (sc_is_step4_command($pendingTxt)) {
+                        $isStep4 = true;
+                    }
                 }
             }
         }
@@ -91,6 +187,16 @@ function r_session_command_fire_one(string $file, string $task): bool {
             if ($aiRes === null) {
                 $aiRes = rt_ai_fire_process('trainer.step3_mapping', 'step38-routing', $runId, $step38Payload);
             }
+        } elseif ($isStep4) {
+            if (function_exists('r_notify')) {
+                r_notify("📥 «{$task}» — فرمانِ گامِ ۴ (پاک‌کردن و بستن) دریافت شد و در حالِ اجرای فازِ الف (ممیزی و بازخورد) است.");
+            }
+            $aiRes = rt_ai_fire_process('trainer.step4', 'step4-audit', $runId, [
+                'task' => $task,
+                'key' => $task,
+                'runbook' => $runbook,
+                'instruction' => "گامِ ۴ (فازِ الفِ ممیزی، برداشتِ بازخورد و آماده‌سازیِ بستن) را برای بستهٔ {$task} اجرا کن.",
+            ]);
         } else {
             $aiRes = rt_ai_fire_process('routine.session-command', 'session-command', $runId, [
                 'task' => $task,
@@ -100,13 +206,24 @@ function r_session_command_fire_one(string $file, string $task): bool {
         }
         if ($aiRes !== null) {
             if (($aiRes['state'] ?? '') === 'fired') {
-                @unlink($file);
-                $st = $base + ['state' => 'fired', 'session' => (string) ($aiRes['session'] ?? ''), 'via' => (string) ($aiRes['via'] ?? '')];
+                $hasMore = !empty($aiRes['has_more_pending']);
+                if ($isStep4) {
+                    $hasMore = sc_finalize_step4_inbox($task, $runId, $aiRes) || $hasMore;
+                }
+                if ($hasMore) {
+                    $q['attempts'] = 0;
+                    $q['next_try_at'] = time() + 12;
+                    @file_put_contents($file . '.tmp', json_encode($q, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+                    @rename($file . '.tmp', $file);
+                } else {
+                    @unlink($file);
+                }
+                $st = $base + ['state' => 'fired', 'session' => (string) ($aiRes['session'] ?? ''), 'via' => (string) ($aiRes['via'] ?? '') . ($isStep4 ? ' [step4]' : '')];
                 if (array_key_exists('webhook_sent', $aiRes)) $st['webhook_sent'] = (bool) $aiRes['webhook_sent'];
                 if (array_key_exists('webhook_code', $aiRes)) $st['webhook_code'] = (int) $aiRes['webhook_code'];
                 sc_state($st);
-                r_log("session-command-fire {$runId} via " . ($st['via'] ?: 'ai-dispatch') . (isset($st['webhook_sent']) ? ' webhook=' . ($st['webhook_sent'] ? 'ok' : 'none') : ''));
-                if ((str_contains((string) $st['via'], 'gemini_session_runner') || str_contains((string) $st['via'], 'step38_codex_runner')) && function_exists('r_session_command_watch')) {
+                r_log("session-command-fire {$runId} via " . ($st['via'] ?: 'ai-dispatch') . ($hasMore ? ' (more pending queued)' : '') . (isset($st['webhook_sent']) ? ' webhook=' . ($st['webhook_sent'] ? 'ok' : 'none') : ''));
+                if ((str_contains((string) $st['via'], 'gemini_session_runner') || str_contains((string) $st['via'], 'step38_codex_runner') || $isStep4) && function_exists('r_session_command_watch')) {
                     try { r_session_command_watch(); } catch (Throwable $e) { r_log('session-command-watch(sync) ' . substr($e->getMessage(), 0, 200)); }
                 }
                 return true;
