@@ -49,7 +49,11 @@ if (!$__isPrimary) {
         do {
             try { r_step3_fire(); } catch (Throwable $e) { r_log('step3-fire(standby) ' . substr($e->getMessage(), 0, 200)); }
             try { r_step4_fire(); } catch (Throwable $e) { r_log('step4-fire(standby) ' . substr($e->getMessage(), 0, 200)); }
-            try { r_session_command_fire(); } catch (Throwable $e) { r_log('session-command-fire(standby) ' . substr($e->getMessage(), 0, 200)); }
+            try { r_session_command_fire(); } catch (Throwable $e) {
+                $m = substr($e->getMessage(), 0, 200);
+                r_log('session-command-fire(standby) ' . $m);
+                if (function_exists('r_notify')) r_notify("⚠️ خطای داخلی در اجرای فرمانِ سشن: {$m}");
+            }
             try { r_aron_build_fire(); } catch (Throwable $e) { r_log('aron-build-fire(standby) ' . substr($e->getMessage(), 0, 200)); }
             if (time() - $__t0 >= $__poll - 10) break;
             sleep(10);

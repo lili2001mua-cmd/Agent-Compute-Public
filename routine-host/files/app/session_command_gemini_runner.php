@@ -164,15 +164,18 @@ function rt_session_command_gemini_run(
         . "=== HANDOFF.md قبلی ===\n" . mb_substr($handoffMd, 0, 2000)
         . $extraCtx;
 
-    $reqBody = (string) json_encode([
-        'systemInstruction' => ['parts' => [['text' => $sysPrompt]]],
-        'contents' => [['role' => 'user', 'parts' => [['text' => $userPrompt]]]],
-        'generationConfig' => [
-            'maxOutputTokens' => 8192,
-            'thinkingConfig' => ['thinkingLevel' => 'MEDIUM'],
-            'responseMimeType' => 'application/json',
-        ],
-    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $makeReqBody = function (string $level) use ($sysPrompt, $userPrompt): string {
+        return (string) json_encode([
+            'systemInstruction' => ['parts' => [['text' => $sysPrompt]]],
+            'contents' => [['role' => 'user', 'parts' => [['text' => $userPrompt]]]],
+            'generationConfig' => [
+                'maxOutputTokens' => 8192,
+                'thinkingConfig' => ['thinkingLevel' => $level],
+                'responseMimeType' => 'application/json',
+            ],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    };
+    $reqBody = $makeReqBody('MEDIUM');
 
     $hdrs = [
         'Content-Type: application/json',
@@ -180,18 +183,19 @@ function rt_session_command_gemini_run(
         'User-Agent: routine-hohedoc-session-command',
     ];
 
-    $callGemini = function (string $targetUrl) use ($gemFn, $hdrs, $reqBody): array {
+    $callGemini = function (string $targetUrl, ?string $bodyOverride = null) use ($gemFn, $hdrs, $reqBody): array {
+        $payload = $bodyOverride ?? $reqBody;
         if ($gemFn !== null) {
-            [$c, $b] = $gemFn($targetUrl, $hdrs, $reqBody);
+            [$c, $b] = $gemFn($targetUrl, $hdrs, $payload);
             return [(int) $c, $b];
         }
         $ch = curl_init($targetUrl);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 60,
+            CURLOPT_TIMEOUT => 40,
             CURLOPT_POST => true,
             CURLOPT_HTTPHEADER => $hdrs,
-            CURLOPT_POSTFIELDS => $reqBody,
+            CURLOPT_POSTFIELDS => $payload,
         ]);
         $b = curl_exec($ch);
         $c = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -200,6 +204,10 @@ function rt_session_command_gemini_run(
     };
 
     [$code, $respBody] = $callGemini($url);
+    if ($code === 0) {
+        // Timeout or transient drop at MEDIUM thinking -> fast retry at LOW thinking
+        [$code, $respBody] = $callGemini($url, $makeReqBody('LOW'));
+    }
     if ($code === 404 && $model !== 'gemini-helium') {
         $model = 'gemini-helium';
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
