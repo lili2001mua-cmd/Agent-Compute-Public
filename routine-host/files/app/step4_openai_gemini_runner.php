@@ -156,7 +156,6 @@ function rt_step4_openai_gemini_run(
         'model' => $oaiModel,
         'instructions' => $oaiInstructions,
         'input' => $oaiInput,
-        'text' => ['format' => ['type' => 'json_object']],
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $oaiHdrs = ['Content-Type: application/json', 'Authorization: Bearer ' . $oaiToken, 'User-Agent: routine-hohedoc'];
     [$oc, $ob] = $openaiHttpFn !== null ? $openaiHttpFn($oaiUrl, $oaiHdrs, $oaiBody) : rt_step4_http_post($oaiUrl, $oaiHdrs, $oaiBody, 45);
@@ -165,15 +164,28 @@ function rt_step4_openai_gemini_run(
     $finalModel = $oaiModel;
     $sessionId = '';
     $parsed = null;
+    $parseJsonObj = function (string $s): ?array {
+        $s = trim($s);
+        if (preg_match('/^```(?:json)?\s*\n(.*?)\n```\s*$/s', $s, $m)) $s = trim($m[1]);
+        $j = json_decode($s, true);
+        if (is_array($j)) return $j;
+        $a = strpos($s, '{'); $b = strrpos($s, '}');
+        if ($a !== false && $b !== false && $b > $a) {
+            $j2 = json_decode(substr($s, $a, $b - $a + 1), true);
+            if (is_array($j2)) return $j2;
+        }
+        return null;
+    };
 
-    if (($oc === 429 || $oc >= 500 || $oc === 0) && $gemToken !== '') {
-        // Symmetric fallback: Codex hit 429/5xx while Gemini helper is configured -> Gemini takes over Step-4 Phase-A JSON audit
+    if (($oc === 400 || $oc === 429 || $oc >= 500 || $oc === 0) && $gemToken !== '') {
+        // Symmetric fallback: Codex hit 400/429/5xx while Gemini helper is configured -> Gemini takes over Step-4 Phase-A JSON audit
         $gemMgrUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$gemModel}:generateContent";
         $gemMgrBody = (string) json_encode([
             'systemInstruction' => ['parts' => [['text' => $oaiInstructions]]],
             'contents' => [['role' => 'user', 'parts' => [['text' => $oaiInput]]]],
             'generationConfig' => [
-                'maxOutputTokens' => 4096,
+                'maxOutputTokens' => 8192,
+                'thinkingConfig' => ['thinkingLevel' => 'MEDIUM'],
                 'responseMimeType' => 'application/json',
             ],
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -190,7 +202,7 @@ function rt_step4_openai_gemini_run(
             foreach (($gmj['candidates'][0]['content']['parts'] ?? []) as $pt) {
                 if (is_array($pt) && empty($pt['thought']) && isset($pt['text'])) $gmText .= (string) $pt['text'];
             }
-            $gmParsed = json_decode(trim($gmText), true);
+            $gmParsed = $parseJsonObj($gmText);
             if (is_array($gmParsed) && trim((string) ($gmParsed['effectiveness_report_md'] ?? '')) !== '') {
                 $usedGeminiFallback = true;
                 $parsed = $gmParsed;
@@ -225,7 +237,7 @@ function rt_step4_openai_gemini_run(
             }
             $rawText = trim($rawText);
         }
-        $parsed = json_decode($rawText, true);
+        $parsed = $parseJsonObj($rawText);
         if (!is_array($parsed) || trim((string) ($parsed['effectiveness_report_md'] ?? '')) === '') {
             return ['state' => 'pack', 'why' => 'خروجیِ JSON ممیزیِ گامِ ۴ ناقص بود'];
         }
