@@ -11,13 +11,13 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/nightly_openai_runner.php';
 
-/** Resolve a valid active Gemini API model slug (remaps deprecated gemini-2.5-flash to gemini-4-neon). */
+/** Resolve a valid active Gemini API model slug (remaps deprecated gemini-2.5-flash to gemini-helium). */
 function rt_sc_gemini_model(string $rawModel): string {
     $m = trim($rawModel);
     if ($m !== '' && strtolower($m) !== 'gemini-2.5-flash' && preg_match('/^gemini-[a-z0-9._-]+$/i', $m)) {
         return $m;
     }
-    return 'gemini-4-neon';
+    return 'gemini-helium';
 }
 
 /** Parse Gemini JSON response safely (strips optional ```json fences). */

@@ -352,13 +352,13 @@ function rt_ai_dispatch_openai_api(string $processKey, string $jobId, string $ru
     return ['state' => 'pack', 'why' => "پاسخِ خطا از OpenAI API برای {$alias} (HTTP {$code})"];
 }
 
-/** Resolve a valid active Gemini API model slug (remaps deprecated gemini-2.5-flash to gemini-4-neon). */
+/** Resolve a valid active Gemini API model slug (remaps deprecated gemini-2.5-flash to gemini-helium). */
 function rt_ai_gemini_model(string $rawModel): string {
     $m = trim($rawModel);
     if ($m !== '' && strtolower($m) !== 'gemini-2.5-flash' && preg_match('/^gemini-[a-z0-9._-]+$/i', $m)) {
         return $m;
     }
-    return 'gemini-4-neon';
+    return 'gemini-helium';
 }
 
 /** Dispatch a holding routine directly to Gemini API using the vault-stored API key (host-scheduled). */
