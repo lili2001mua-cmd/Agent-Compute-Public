@@ -11,13 +11,13 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/nightly_openai_runner.php';
 
-/** Resolve a valid Gemini API model slug (default: gemini-2.5-flash). */
+/** Resolve a valid active Gemini API model slug (remaps deprecated gemini-2.5-flash to gemini-helium). */
 function rt_sc_gemini_model(string $rawModel): string {
     $m = trim($rawModel);
-    if ($m !== '' && preg_match('/^gemini-[a-z0-9._-]+$/i', $m)) {
+    if ($m !== '' && strtolower($m) !== 'gemini-2.5-flash' && preg_match('/^gemini-[a-z0-9._-]+$/i', $m)) {
         return $m;
     }
-    return 'gemini-2.5-flash';
+    return 'gemini-helium';
 }
 
 /** Parse Gemini JSON response safely (strips optional ```json fences). */
@@ -162,9 +162,7 @@ function rt_session_command_gemini_run(
         'systemInstruction' => ['parts' => [['text' => $sysPrompt]]],
         'contents' => [['role' => 'user', 'parts' => [['text' => $userPrompt]]]],
         'generationConfig' => [
-            'temperature' => 0.2,
             'maxOutputTokens' => 4096,
-            'thinkingConfig' => ['thinkingBudget' => 512],
             'responseMimeType' => 'application/json',
         ],
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -175,11 +173,12 @@ function rt_session_command_gemini_run(
         'User-Agent: routine-hohedoc-session-command',
     ];
 
-    if ($gemFn !== null) {
-        [$code, $respBody] = $gemFn($url, $hdrs, $reqBody);
-        $code = (int) $code;
-    } else {
-        $ch = curl_init($url);
+    $callGemini = function (string $targetUrl) use ($gemFn, $hdrs, $reqBody): array {
+        if ($gemFn !== null) {
+            [$c, $b] = $gemFn($targetUrl, $hdrs, $reqBody);
+            return [(int) $c, $b];
+        }
+        $ch = curl_init($targetUrl);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => 45,
@@ -187,9 +186,17 @@ function rt_session_command_gemini_run(
             CURLOPT_HTTPHEADER => $hdrs,
             CURLOPT_POSTFIELDS => $reqBody,
         ]);
-        $respBody = curl_exec($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $b = curl_exec($ch);
+        $c = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
+        return [$c, $b];
+    };
+
+    [$code, $respBody] = $callGemini($url);
+    if ($code === 404 && $model !== 'gemini-3.5-flash-lite') {
+        $model = 'gemini-3.5-flash-lite';
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
+        [$code, $respBody] = $callGemini($url);
     }
 
     if ($code === 429) {

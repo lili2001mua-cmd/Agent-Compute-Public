@@ -352,13 +352,13 @@ function rt_ai_dispatch_openai_api(string $processKey, string $jobId, string $ru
     return ['state' => 'pack', 'why' => "پاسخِ خطا از OpenAI API برای {$alias} (HTTP {$code})"];
 }
 
-/** Resolve a valid Gemini API model slug from accounts-catalog model field (fallback: gemini-2.5-flash). */
+/** Resolve a valid active Gemini API model slug (remaps deprecated gemini-2.5-flash to gemini-helium). */
 function rt_ai_gemini_model(string $rawModel): string {
     $m = trim($rawModel);
-    if ($m !== '' && preg_match('/^gemini-[a-z0-9._-]+$/i', $m)) {
+    if ($m !== '' && strtolower($m) !== 'gemini-2.5-flash' && preg_match('/^gemini-[a-z0-9._-]+$/i', $m)) {
         return $m;
     }
-    return 'gemini-2.5-flash';
+    return 'gemini-helium';
 }
 
 /** Dispatch a holding routine directly to Gemini API using the vault-stored API key (host-scheduled). */
@@ -381,7 +381,7 @@ function rt_ai_dispatch_gemini_api(string $processKey, string $jobId, string $ru
     $reqBody = (string) json_encode([
         'systemInstruction' => ['parts' => [['text' => 'تو مجریِ رسمیِ روتینِ هلدینگ هستی. دستورِ دریافت‌شده از هاستِ routine.hohedoc.ir را دقیق اجرا کن و نتیجه را کوتاه و ساختاریافته به فارسی گزارش بده.']]],
         'contents' => [['role' => 'user', 'parts' => [['text' => (string) ($basePayload['instruction'] ?? '') . "\n\n" . json_encode($basePayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]]]],
-        'generationConfig' => ['temperature' => 0.2, 'maxOutputTokens' => 1400],
+        'generationConfig' => ['maxOutputTokens' => 2048],
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $hdrs = [
         'Content-Type: application/json',

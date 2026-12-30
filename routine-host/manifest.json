@@ -1,7 +1,7 @@
 {
-  "version": "20261230075721",
+  "version": "20261230080924",
   "files": {
-    "app/ai-dispatch.php": "3ce1ed67cfc4aad9ef7698dc669bc1a41c842acc6040b96655cdba9efc1584a1",
+    "app/ai-dispatch.php": "814ed80517857de6aec01c35bd1eea3b5171c45f37a1d217c634477281f2368e",
     "app/aron-build-fire.php": "08ca8da36d78c346d727c88fe80437a8eed01b1c1730f00b734dec7d517c3abb",
     "app/dispatch.flag": "dc083dbe056a217097b6d6aba9e34f057b5f728b2fa63d0099a5e3c3f297cb5a",
     "app/dispatch.php": "39a68e2375819d371317767fa3537cb4da6d0286bd17bf2b0e46a8beb8ac6e03",
@@ -9,7 +9,7 @@
     "app/lib.php": "5c222b92f83b5cf9114da9efb69fe2e9d289f71ce67fd3f5779121c00128904c",
     "app/nightly_openai_runner.php": "a3250d694116edac40300971abab734d1cc9800355fff22da93421a25921de6d",
     "app/session-command-fire.php": "33c161e498e51ac5036d91a71d0646b61624d50e998a297f351e151a9ebf856e",
-    "app/session_command_gemini_runner.php": "be1c1de2a613f3f50816b0f0ceb00cf96b128eb30ee8baec98c30fdada61b1af",
+    "app/session_command_gemini_runner.php": "6a4557b264489340c4b9a0df4ec98241d97f491604f95e1fd58fe2997993d497",
     "app/step3-fire.php": "50fc74461703799cd343147b68139307ec04eb9bda87de9b6b106b52d04882b3",
     "app/step3_openai_gemini_runner.php": "98c7d4605a6e17c8949adf970518b8a2f5d48510c867be31fda186e767b6aefc",
     "app/step4-fire.php": "ae20b3411a1f390361dba3169aac9d92fbcbb32452f2219da3481761518a7a86",
