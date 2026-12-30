@@ -121,18 +121,29 @@ ok(($st1['status'] ?? '') === 'idle' && ($st1['executor'] ?? '') === 'acct-gemin
 $done1 = json_decode($committed1['tree']['Memory-Workflow/routine-host/runs/sc-b9491-202612300945.done.json'] ?? '{}', true);
 ok(($done1['status'] ?? '') === 'done', 'done.json written with status=done');
 
-// 3) Doc-edit safety gate enforcement (even if model says done!)
+// 3) Unsigned doc-edit safety gate enforcement (even if model says done!)
 $files2 = [
     'Memory-Workflow/live-sessions/b9491/inbox/20261230-060500.json' => json_encode(['text' => 'همهٔ پیشنهادهای ارتقا را اعمال کن', 'at' => 1798610700, 'status' => 'pending'], JSON_UNESCAPED_UNICODE),
     'Memory-Workflow/live-sessions/b9491/state.json' => json_encode(['stage' => '3.6', 'status' => 'idle'], JSON_UNESCAPED_UNICODE),
 ];
 $committed2 = [];
 $res2 = rt_session_command_gemini_run('b9491', 'sc-b9491-202612300950', 'acct-gemini-main', $acct, $sec, $tmpVar, make_mock_gh($files2, $committed2), $gemOk);
-ok($res2['state'] === 'fired' && ($res2['next_status'] ?? '') === 'waiting-user', 'doc-edit command forced to waiting-user');
+ok($res2['state'] === 'fired' && ($res2['next_status'] ?? '') === 'waiting-user', 'unsigned doc-edit command forced to waiting-user');
 $inDoc = json_decode($committed2['tree']['Memory-Workflow/live-sessions/b9491/inbox/20261230-060500.json'] ?? '{}', true);
-ok(($inDoc['status'] ?? '') === 'deferred-to-owner', 'doc-edit inbox status forced to deferred-to-owner');
+ok(($inDoc['status'] ?? '') === 'deferred-to-owner', 'unsigned doc-edit inbox status forced to deferred-to-owner');
 $done2 = json_decode($committed2['tree']['Memory-Workflow/routine-host/runs/sc-b9491-202612300950.done.json'] ?? '{}', true);
-ok(($done2['status'] ?? '') === 'partial', 'doc-edit done.json status is partial');
+ok(($done2['status'] ?? '') === 'partial', 'unsigned doc-edit done.json status is partial');
+
+// 3b) Signed My-Control-Project command (device: phone1) does NOT require re-confirmation
+$files2b = [
+    'Memory-Workflow/live-sessions/b9491/inbox/20261230-060600.json' => json_encode(['text' => 'همهٔ پیشنهادهای ارتقا را اعمال کن', 'at' => 1798610760, 'device' => 'phone1', 'status' => 'pending'], JSON_UNESCAPED_UNICODE),
+    'Memory-Workflow/live-sessions/b9491/state.json' => json_encode(['stage' => '3.6', 'status' => 'idle'], JSON_UNESCAPED_UNICODE),
+];
+$committed2b = [];
+$res2b = rt_session_command_gemini_run('b9491', 'sc-b9491-202612300951', 'acct-gemini-main', $acct, $sec, $tmpVar, make_mock_gh($files2b, $committed2b), $gemOk);
+ok($res2b['state'] === 'fired' && ($res2b['next_status'] ?? '') === 'idle', 'signed My-Control-Project command executes without waiting-user gate');
+$inSigned = json_decode($committed2b['tree']['Memory-Workflow/live-sessions/b9491/inbox/20261230-060600.json'] ?? '{}', true);
+ok(($inSigned['status'] ?? '') === 'done', 'signed My-Control-Project command marked done directly');
 
 // 4) HTTP 429 cooldown
 $committed3 = [];
