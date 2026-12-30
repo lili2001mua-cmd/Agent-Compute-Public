@@ -55,13 +55,41 @@ function sc_is_step4_command(string $cmdText): bool {
 }
 
 /**
+ * Scan all pending inbox commands for a bundle and prioritize explicit stage buttons (step4 > step38 > chat)
+ * so an older stale chat message (e.g. "وضعیت چیست") never blocks a fresh "۴ · پاک‌کردن" or "۳٫۸" button tap.
+ */
+function sc_peek_priority_kind(string $task, ?callable $ghFn = null): string {
+    if (!preg_match('/^b[0-9]{1,8}$/', $task) || !is_file(__DIR__ . '/nightly_openai_runner.php')) return 'chat';
+    require_once __DIR__ . '/nightly_openai_runner.php';
+    $repoFull = defined('R_PRIVATE_REPO') ? (string) R_PRIVATE_REPO : 'lili2001mua-cmd/Agent-Project-Backup';
+    $inboxPath = "Memory-Workflow/live-sessions/{$task}/inbox";
+    [$ic, $ilist] = rt_nightly_gh('GET', "/repos/{$repoFull}/contents/" . str_replace('%2F', '/', rawurlencode($inboxPath)) . '?ref=main', null, 'application/vnd.github+json', $ghFn);
+    if ($ic !== 200 || !is_array($ilist)) return 'chat';
+    usort($ilist, fn($a, $b) => strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
+    $hasStep38 = false;
+    foreach ($ilist as $item) {
+        $name = (string) ($item['name'] ?? '');
+        if (!str_ends_with($name, '.json')) continue;
+        $raw = rt_nightly_gh_raw($repoFull, "{$inboxPath}/{$name}", $ghFn);
+        if ($raw === null) continue;
+        $j = json_decode($raw, true);
+        if (!is_array($j) || (string) ($j['status'] ?? '') !== 'pending') continue;
+        $txt = trim((string) ($j['text'] ?? ''));
+        if ($txt === '') continue;
+        if (sc_is_step4_command($txt)) return 'step4';
+        if (function_exists('rt_step38_is_command') && rt_step38_is_command($txt)) $hasStep38 = true;
+    }
+    return $hasStep38 ? 'step38' : 'chat';
+}
+
+/**
  * After trainer.step4 Phase A succeeds for a signed user Step-4 button command, complete full atomic Step-4 closure on main:
  *   - Lands step3-feedback/<key>.json and close-package/audits/<key>-step4-report.md on main
  *   - Appends success row to Memory-Workflow/close-package/_runs.md (moves bundle to column "4" in board.php)
  *   - Updates Memory-Workflow/intake-pool/state/telegram/<key>/status.json to "بسته‌شده"
  *   - Updates Memory-Workflow/close-package/request.json and queues pending-drive-prune.json (unless idea_keep_drive lock applies)
- *   - Marks Step-4 inbox command(s) done, sets live-sessions/<key>/state.json to stage="4-closed" / status="done" (lights green checkmark in app)
- * Returns true if any other distinct pending commands remain in inbox.
+ *   - Marks Step-4 + any older pending inbox commands done, sets live-sessions/<key>/state.json to stage="4-closed" / status="done"
+ * Returns true if any newer non-step4 pending commands remain in inbox.
  */
 function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes, ?callable $ghFn = null, ?callable $notifyFn = null): bool {
     if (!is_file(__DIR__ . '/nightly_openai_runner.php')) return false;
@@ -87,10 +115,18 @@ function sc_finalize_step4_inbox(string $task, string $runId, array $aiRes, ?cal
     }
     $batch = [];
     $primary = null;
+    $lastStep4Name = '';
     foreach ($pendingFiles as $pf) {
         $txt = trim((string) ($pf['data']['text'] ?? ''));
         if (sc_is_step4_command($txt)) {
             if ($primary === null) $primary = $pf;
+            $lastStep4Name = $pf['name'];
+        }
+    }
+    // Close all pending Step-4 commands AND any older stale chat messages that preceded the Step-4 close
+    foreach ($pendingFiles as $pf) {
+        $txt = trim((string) ($pf['data']['text'] ?? ''));
+        if (sc_is_step4_command($txt) || ($lastStep4Name !== '' && strcmp($pf['name'], $lastStep4Name) <= 0)) {
             $batch[] = $pf;
         }
     }
@@ -267,17 +303,15 @@ function r_session_command_fire_one(string $file, string $task): bool {
         require_once __DIR__ . '/ai-dispatch.php';
         $isStep38 = false;
         $isStep4 = false;
-        if (preg_match('/^b[0-9]{1,8}$/', $task) && is_file(__DIR__ . '/step38_codex_runner.php')) {
-            require_once __DIR__ . '/step38_codex_runner.php';
-            if (function_exists('rt_step38_peek_pending_text')) {
-                $pendingTxt = rt_step38_peek_pending_text($task);
-                if (is_string($pendingTxt) && $pendingTxt !== '') {
-                    if (function_exists('rt_step38_is_command') && rt_step38_is_command($pendingTxt)) {
-                        $isStep38 = true;
-                    } elseif (sc_is_step4_command($pendingTxt)) {
-                        $isStep4 = true;
-                    }
-                }
+        if (preg_match('/^b[0-9]{1,8}$/', $task)) {
+            if (is_file(__DIR__ . '/step38_codex_runner.php')) {
+                require_once __DIR__ . '/step38_codex_runner.php';
+            }
+            $prioKind = sc_peek_priority_kind($task);
+            if ($prioKind === 'step4') {
+                $isStep4 = true;
+            } elseif ($prioKind === 'step38') {
+                $isStep38 = true;
             }
         }
         try {
@@ -297,7 +331,7 @@ function r_session_command_fire_one(string $file, string $task): bool {
                     $q['acked'] = true;
                     @file_put_contents($file . '.tmp', json_encode($q, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
                     @rename($file . '.tmp', $file);
-                    r_notify("📥 «{$task}» — فرمانِ گامِ ۴ (پاک‌کردن و بستن) دریافت شد و در حالِ اجرای فازِ الف (ممیزی و بازخورد) است.");
+                    r_notify("📥 «{$task}» — فرمانِ گامِ ۴ (پاک‌کردن و بستن) دریافت شد و در حالِ اجرای کامل است.");
                 }
                 $aiRes = rt_ai_fire_process('trainer.step4', 'step4-audit', $runId, [
                     'task' => $task,
@@ -331,6 +365,7 @@ function r_session_command_fire_one(string $file, string $task): bool {
                 if ($hasMore) {
                     $q['attempts'] = 0;
                     $q['next_try_at'] = time() + 12;
+                    unset($q['acked']);
                     @file_put_contents($file . '.tmp', json_encode($q, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
                     @rename($file . '.tmp', $file);
                 } else {
