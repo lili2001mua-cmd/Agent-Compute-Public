@@ -58,7 +58,7 @@ function r_session_command_fire_one(string $file, string $task): bool {
     // synchronous on-host Gemini runner finishes in seconds, so a 10s window allows rapid follow-ups (<1 min).
     $fs = @json_decode((string) @file_get_contents(f_control_var() . '/sc-fire-state.json'), true) ?: [];
     $prevVia = (string) ($fs[$task]['via'] ?? '');
-    $coalesceSec = str_contains($prevVia, 'gemini_session_runner') ? 10 : 300;
+    $coalesceSec = (str_contains($prevVia, 'gemini_session_runner') || str_contains($prevVia, 'step38_codex_runner')) ? 10 : 300;
     if (($fs[$task]['state'] ?? '') === 'fired' && time() - (int) ($fs[$task]['at'] ?? 0) < $coalesceSec) { return true; }
     $q = json_decode((string) @file_get_contents($file), true) ?: [];
     if ((int) ($q['next_try_at'] ?? 0) > time()) { return true; }
@@ -70,11 +70,34 @@ function r_session_command_fire_one(string $file, string $task): bool {
     $runbook = (string) ($job['runbook'] ?? 'Memory-Routine-Runbook/session-relay.md');
     if (is_file(__DIR__ . '/ai-dispatch.php')) {
         require_once __DIR__ . '/ai-dispatch.php';
-        $aiRes = rt_ai_fire_process('routine.session-command', 'session-command', $runId, [
-            'task' => $task,
-            'runbook' => $runbook,
-            'instruction' => "مخزن Agent-Project-Backup را از main تازه کن و رانبوک {$runbook} را برای کار {$task} اجرا کن.",
-        ]);
+        $isStep38 = false;
+        if (preg_match('/^b[0-9]{1,8}$/', $task) && is_file(__DIR__ . '/step38_codex_runner.php')) {
+            require_once __DIR__ . '/step38_codex_runner.php';
+            if (function_exists('rt_step38_peek_pending_text') && function_exists('rt_step38_is_command')) {
+                $pendingTxt = rt_step38_peek_pending_text($task);
+                if (is_string($pendingTxt) && $pendingTxt !== '' && rt_step38_is_command($pendingTxt)) {
+                    $isStep38 = true;
+                }
+            }
+        }
+        if ($isStep38) {
+            $step38Payload = [
+                'task' => $task,
+                'key' => $task,
+                'runbook' => $runbook,
+                'instruction' => "گامِ ۳٫۸ (آزمونِ مسیریابیِ آینده و حضورِ فعالِ discipline-monitor) را برای بستهٔ {$task} اجرا کن و step38-routing-test.json را بساز.",
+            ];
+            $aiRes = rt_ai_fire_process('trainer.step38_routing', 'step38-routing', $runId, $step38Payload);
+            if ($aiRes === null) {
+                $aiRes = rt_ai_fire_process('trainer.step3_mapping', 'step38-routing', $runId, $step38Payload);
+            }
+        } else {
+            $aiRes = rt_ai_fire_process('routine.session-command', 'session-command', $runId, [
+                'task' => $task,
+                'runbook' => $runbook,
+                'instruction' => "مخزن Agent-Project-Backup را از main تازه کن و رانبوک {$runbook} را برای کار {$task} اجرا کن.",
+            ]);
+        }
         if ($aiRes !== null) {
             if (($aiRes['state'] ?? '') === 'fired') {
                 @unlink($file);
@@ -83,7 +106,7 @@ function r_session_command_fire_one(string $file, string $task): bool {
                 if (array_key_exists('webhook_code', $aiRes)) $st['webhook_code'] = (int) $aiRes['webhook_code'];
                 sc_state($st);
                 r_log("session-command-fire {$runId} via " . ($st['via'] ?: 'ai-dispatch') . (isset($st['webhook_sent']) ? ' webhook=' . ($st['webhook_sent'] ? 'ok' : 'none') : ''));
-                if (str_contains((string) $st['via'], 'gemini_session_runner') && function_exists('r_session_command_watch')) {
+                if ((str_contains((string) $st['via'], 'gemini_session_runner') || str_contains((string) $st['via'], 'step38_codex_runner')) && function_exists('r_session_command_watch')) {
                     try { r_session_command_watch(); } catch (Throwable $e) { r_log('session-command-watch(sync) ' . substr($e->getMessage(), 0, 200)); }
                 }
                 return true;

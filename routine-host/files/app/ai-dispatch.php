@@ -290,6 +290,12 @@ function rt_ai_dispatch_openai_api(string $processKey, string $jobId, string $ru
             return rt_nightly_openai_run($runId, $alias, $acct, $sec, (string) ($basePayload['done_path'] ?? ''), $cvar);
         }
     }
+    if ($httpFn === null && ($processKey === 'trainer.step38_routing' || $jobId === 'step38-routing') && is_file(__DIR__ . '/step38_codex_runner.php')) {
+        require_once __DIR__ . '/step38_codex_runner.php';
+        if (function_exists('rt_step38_codex_run')) {
+            return rt_step38_codex_run((string) ($basePayload['task'] ?? $basePayload['key'] ?? ''), $runId, $alias, $acct, $sec, $cvar);
+        }
+    }
     if ($httpFn === null && ($processKey === 'trainer.step3_mapping' || $processKey === 'trainer.one_button_to_step3' || $jobId === 'step3-bundle') && is_file(__DIR__ . '/step3_openai_gemini_runner.php')) {
         require_once __DIR__ . '/step3_openai_gemini_runner.php';
         if (function_exists('rt_step3_openai_gemini_run')) {
