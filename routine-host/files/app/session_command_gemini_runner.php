@@ -40,7 +40,7 @@ function rt_sc_parse_json_reply(string $rawText): ?array {
 
 /** Detect whether a command explicitly asks to edit holding behavioral docs/skills (must defer to owner + skill-maker). */
 function rt_sc_requires_owner_doc_gate(string $cmdText): bool {
-    return (bool) preg_match('/(اعمالِ?\s+(?:همهٔ\s+)?پیشنهاد(?:های)?\s+ارتقا|ویرایشِ?\s+سند|ارتقا(?:ی)?\s+را\s+اعمال\s+کن|SKILL\.md|CLAUDE\.md)/u', $cmdText);
+    return (bool) preg_match('/(اعمالِ?\s+(?:همهٔ\s+)?پیشنهاد(?:های)?\s+ارتقا|اجرای\s+نگاشت|ویرایشِ?\s+سند|ارتقا(?:ی)?\s+را\s+اعمال\s+کن|SKILL\.md|CLAUDE\.md|ledger\.json|probes\.yaml|step38-routing-test\.json|گامِ?\s*۳[٫\.]۸)/u', $cmdText);
 }
 
 /** Execute one session-command run via Gemini API on Germany routine-host. */
@@ -246,6 +246,10 @@ function rt_session_command_gemini_run(
     if ($needsDocGate) {
         $inboxStatus = 'deferred-to-owner';
         $nextStatus = 'waiting-user';
+        $gatePrefix = '⛔ ویرایشِ مستقیمِ سندهای ایجنت‌ها از هاست به‌دلیلِ قفلِ single-writer-of-docs و گاردهای pre-commit ممنوع است؛ هیچ سندی عوض نشد و بستهٔ تحویلِ آماده در HANDOFF.md برای سشنِ دارای skill-maker ثبت شد.';
+        if (!str_contains($replyFa, 'single-writer-of-docs') && !str_contains($replyFa, 'HANDOFF.md')) {
+            $replyFa = $gatePrefix . "\n\n" . $replyFa;
+        }
     }
 
     $newStage = is_array($parsed) && trim((string) ($parsed['stage'] ?? '')) !== ''
@@ -254,6 +258,9 @@ function rt_session_command_gemini_run(
     $newCursor = is_array($parsed) && trim((string) ($parsed['cursor'] ?? '')) !== ''
         ? mb_substr(trim((string) $parsed['cursor']), 0, 220)
         : mb_substr($replyFa, 0, 180);
+    if ($needsDocGate) {
+        $newCursor = 'در انتظارِ اجرا در سشنِ دارای skill-maker (تحویل در HANDOFF.md ثبت شد)';
+    }
     $handoffNote = is_array($parsed) && trim((string) ($parsed['handoff_note'] ?? '')) !== ''
         ? trim((string) $parsed['handoff_note'])
         : $replyFa;
@@ -277,7 +284,17 @@ function rt_session_command_gemini_run(
         'holder' => null,
         'updated_utc' => $nowIso,
         'executor' => $alias,
+        'last_command_file' => $primary['name'],
+        'last_command_handled_utc' => $nowIso,
+        'doc_gate_deferred' => $needsDocGate,
+        'handoff_ready_for_session' => $needsDocGate,
     ]);
+    if ($needsDocGate) {
+        $newState['doc_gate_reason'] = 'host_runner_cannot_bypass_skill_maker_and_precommit';
+        $newState['handoff_file'] = "{$base}/HANDOFF.md";
+    } else {
+        unset($newState['doc_gate_reason']);
+    }
     $changes["{$base}/state.json"] = json_encode($newState, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
 
     $cmdEntry = json_encode([
@@ -300,6 +317,17 @@ function rt_session_command_gemini_run(
         . "- **وضعیت:** `{$nextStatus}` · مرحله: `{$newStage}`\n"
         . "- **فرمانِ پردازش‌شده:** `{$primary['name']}` ({$inboxStatus})\n\n"
         . "## خلاصهٔ نتیجه\n\n{$handoffNote}\n";
+    if ($needsDocGate) {
+        $deviceTag = trim((string) ($primary['data']['device'] ?? 'unknown'));
+        $newHandoff .= "\n## بستهٔ تحویلِ امن به سشنِ دارای `skill-maker`\n\n"
+            . "- **شناسهٔ بسته:** `{$task}` · **فایلِ فرمان:** `{$primary['path']}` · **دستگاهِ صادرکننده:** `{$deviceTag}`\n"
+            . "- **دلیلِ ارجاع:** `host_runner_cannot_bypass_skill_maker_and_precommit` (ویرایشِ مستقیمِ `SKILL.md`/`ledger.json` از هاست ممنوع است)\n"
+            . "- **متنِ فرمانِ کاربر:**\n> {$cmdText}\n\n"
+            . "- **گام‌های استاندارد در سشنِ زنده:**\n"
+            . "  1. `bash Sys.scripts/session-bootstrap.sh`\n"
+            . "  2. اعمالِ تغییرات از راهِ `skill-maker` با به‌روزرسانیِ `last-upgraded-by` و `ledger.json` / `probes.yaml`\n"
+            . "  3. کامیت با `Employee-Type:` و `Writer:` (بی `--no-verify`) و پوش با `bash Sys.scripts/safe-push.sh`\n";
+    }
     $changes["{$base}/HANDOFF.md"] = $newHandoff;
 
     $doneStatus = ($nextStatus === 'waiting-user') ? 'partial' : 'done';

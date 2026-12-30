@@ -131,6 +131,12 @@ $res2 = rt_session_command_gemini_run('b9491', 'sc-b9491-202612300950', 'acct-ge
 ok($res2['state'] === 'fired' && ($res2['next_status'] ?? '') === 'waiting-user', 'unsigned doc-edit command forced to waiting-user');
 $inDoc = json_decode($committed2['tree']['Memory-Workflow/live-sessions/b9491/inbox/20261230-060500.json'] ?? '{}', true);
 ok(($inDoc['status'] ?? '') === 'deferred-to-owner', 'unsigned doc-edit inbox status forced to deferred-to-owner');
+$stDoc = json_decode($committed2['tree']['Memory-Workflow/live-sessions/b9491/state.json'] ?? '{}', true);
+ok(($stDoc['doc_gate_deferred'] ?? false) === true && ($stDoc['handoff_ready_for_session'] ?? false) === true, 'doc-edit state.json records doc_gate_deferred and handoff_ready_for_session');
+ok(!empty($stDoc['last_command_handled_utc']), 'state.json records last_command_handled_utc');
+$hoDoc = (string) ($committed2['tree']['Memory-Workflow/live-sessions/b9491/HANDOFF.md'] ?? '');
+ok(str_contains($hoDoc, 'بستهٔ تحویلِ امن به سشنِ دارای'), 'HANDOFF.md includes standardized skill-maker handoff block');
+ok(rt_sc_requires_owner_doc_gate('اجرای نگاشت بسته b9491') && rt_sc_requires_owner_doc_gate('گامِ ۳٫۸ را اجرا کن'), 'doc-gate catches apply_mapping and step 3.8 commands');
 $done2 = json_decode($committed2['tree']['Memory-Workflow/routine-host/runs/sc-b9491-202612300950.done.json'] ?? '{}', true);
 ok(($done2['status'] ?? '') === 'partial', 'unsigned doc-edit done.json status is partial');
 
