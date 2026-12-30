@@ -574,6 +574,11 @@ if ($op === 'session-chat') {
     $tw = is_string($twRaw) ? json_decode($twRaw, true) : null;
     if (!is_array($tw)) $tw = null;
 
+    // 5) Step 3.8 future-routing + discipline-monitor test (if present for this bundle)
+    $s38Raw = gh_raw('Memory-Workflow/upgrade-routing-tests/' . $task . '/step38-routing-test.json');
+    $s38 = is_string($s38Raw) ? json_decode($s38Raw, true) : null;
+    if (!is_array($s38)) $s38 = null;
+
     out(200, [
         'ok' => true,
         'task' => $task,
@@ -585,6 +590,7 @@ if ($op === 'session-chat') {
         ],
         'messages' => $msgs,
         'three_way' => $tw,
+        'step38' => $s38,
     ]);
 }
 
