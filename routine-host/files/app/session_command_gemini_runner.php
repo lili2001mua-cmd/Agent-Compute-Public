@@ -1,0 +1,304 @@
+<?php
+declare(strict_types=1);
+// session_command_gemini_runner.php — Host-side worker for routine.session-command using Gemini API.
+// Runs directly on Germany routine-host (scheduled exclusively by routine.hohedoc.ir):
+//   1) Reads pending commands from Memory-Workflow/live-sessions/<task>/inbox/ in Agent-Project-Backup.
+//   2) Reads task context (TASK.md, state.json, log.jsonl, HANDOFF.md, and bundle report if b<id>).
+//   3) Calls Gemini API (acct-gemini-main key from control.hohedoc.ir/var/ai-vault/) for structured Persian reply & next state.
+//   4) Commits updated inbox, state.json, log.jsonl, HANDOFF.md, and runs/<run_id>.done.json atomically to main.
+// Preserves all safety locks: zero secrets in git, strict 429 cooldown, no unattended doc edits (single-writer-of-docs),
+// atomic commit with Employee-Type: gemini + Via: api.
+
+require_once __DIR__ . '/nightly_openai_runner.php';
+
+/** Resolve a valid Gemini API model slug (default: gemini-2.5-flash). */
+function rt_sc_gemini_model(string $rawModel): string {
+    $m = trim($rawModel);
+    if ($m !== '' && preg_match('/^gemini-[a-z0-9._-]+$/i', $m)) {
+        return $m;
+    }
+    return 'gemini-2.5-flash';
+}
+
+/** Parse Gemini JSON response safely (strips optional ```json fences). */
+function rt_sc_parse_json_reply(string $rawText): ?array {
+    $s = trim($rawText);
+    if ($s === '') return null;
+    if (preg_match('/^```(?:json)?\s*\n(.*?)\n```\s*$/s', $s, $m)) {
+        $s = trim($m[1]);
+    }
+    $j = json_decode($s, true);
+    if (is_array($j)) return $j;
+    $first = strpos($s, '{');
+    $last = strrpos($s, '}');
+    if ($first !== false && $last !== false && $last > $first) {
+        $j2 = json_decode(substr($s, $first, $last - $first + 1), true);
+        if (is_array($j2)) return $j2;
+    }
+    return null;
+}
+
+/** Detect whether a command explicitly asks to edit holding behavioral docs/skills (must defer to owner + skill-maker). */
+function rt_sc_requires_owner_doc_gate(string $cmdText): bool {
+    return (bool) preg_match('/(اعمالِ?\s+(?:همهٔ\s+)?پیشنهاد(?:های)?\s+ارتقا|ویرایشِ?\s+سند|ارتقا(?:ی)?\s+را\s+اعمال\s+کن|SKILL\.md|CLAUDE\.md)/u', $cmdText);
+}
+
+/** Execute one session-command run via Gemini API on Germany routine-host. */
+function rt_session_command_gemini_run(
+    string $task,
+    string $runId,
+    string $alias,
+    array $acct,
+    array $sec,
+    string $cvar,
+    ?callable $ghFn = null,
+    ?callable $gemFn = null
+): array {
+    if (!preg_match('/^(b[0-9]{1,8}|t-[a-z0-9-]{1,40})$/', $task)) {
+        return ['state' => 'pack', 'why' => "شناسهٔ کار نامعتبر است ({$task})"];
+    }
+    $token = trim((string) ($sec['token'] ?? ''));
+    if ($token === '') {
+        return ['state' => 'pack', 'why' => "کلیدِ Gemini API برای {$alias} در گاوصندوقِ هاست نیست"];
+    }
+
+    $repoFull = defined('R_PRIVATE_REPO') ? (string) R_PRIVATE_REPO : 'lili2001mua-cmd/Agent-Project-Backup';
+    $base = "Memory-Workflow/live-sessions/{$task}";
+    $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+    $donePath = "Memory-Workflow/routine-host/runs/{$runId}.done.json";
+
+    // 1) List inbox files and find oldest pending command
+    $inboxPath = "{$base}/inbox";
+    [$ic, $ilist] = rt_nightly_gh('GET', "/repos/{$repoFull}/contents/" . str_replace('%2F', '/', rawurlencode($inboxPath)) . '?ref=main', null, 'application/vnd.github+json', $ghFn);
+    $pendingFiles = [];
+    if ($ic === 200 && is_array($ilist)) {
+        usort($ilist, fn($a, $b) => strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
+        foreach ($ilist as $item) {
+            $name = (string) ($item['name'] ?? '');
+            if (!str_ends_with($name, '.json')) continue;
+            $raw = rt_nightly_gh_raw($repoFull, "{$inboxPath}/{$name}", $ghFn);
+            if ($raw === null) continue;
+            $j = json_decode($raw, true);
+            if (!is_array($j)) continue;
+            if ((string) ($j['status'] ?? '') === 'pending') {
+                $pendingFiles[] = ['name' => $name, 'path' => "{$inboxPath}/{$name}", 'data' => $j];
+            }
+        }
+    }
+
+    if (empty($pendingFiles)) {
+        $doneJson = json_encode(['status' => 'done', 'job' => 'session-command', 'run_id' => $runId, 'at_utc' => $nowIso, 'note' => 'no pending inbox command'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+        rt_nightly_gh_commit($repoFull, [$donePath => $doneJson], "routine-host: {$runId} done — صفِ {$task} خالی بود [skip ci]\n\nEmployee-Type: gemini\nVia: api", $ghFn);
+        return ['state' => 'fired', 'via' => $alias . ' (gemini_session_runner:empty)', 'fired_at' => time(), 'session' => $runId];
+    }
+
+    // Pick oldest pending + collect exact duplicates so button double-taps are drained together
+    $primary = $pendingFiles[0];
+    $cmdText = trim((string) ($primary['data']['text'] ?? ''));
+    $batch = [$primary];
+    for ($i = 1; $i < count($pendingFiles); $i++) {
+        if (trim((string) ($pendingFiles[$i]['data']['text'] ?? '')) === $cmdText) {
+            $batch[] = $pendingFiles[$i];
+        }
+    }
+
+    // 2) Gather live-session context
+    $stateRaw = rt_nightly_gh_raw($repoFull, "{$base}/state.json", $ghFn);
+    $state = ($stateRaw !== null) ? (json_decode($stateRaw, true) ?: []) : [];
+    $taskMd = rt_nightly_gh_raw($repoFull, "{$base}/TASK.md", $ghFn) ?? '';
+    $logRaw = rt_nightly_gh_raw($repoFull, "{$base}/log.jsonl", $ghFn) ?? '';
+    $handoffMd = rt_nightly_gh_raw($repoFull, "{$base}/HANDOFF.md", $ghFn) ?? '';
+
+    $logLines = array_values(array_filter(explode("\n", trim($logRaw)), fn($l) => trim($l) !== ''));
+    $recentLog = implode("\n", array_slice($logLines, -15));
+
+    $extraCtx = '';
+    if (preg_match('/^b[0-9]{1,8}$/', $task)) {
+        $rep = rt_nightly_gh_raw($repoFull, "Memory-Workflow/intake-pool/reports/{$task}.md", $ghFn);
+        if ($rep !== null) {
+            $extraCtx .= "\n\n=== گزارشِ بسته {$task} ===\n" . mb_substr($rep, 0, 8000);
+        }
+        $tw = rt_nightly_gh_raw($repoFull, "Memory-Workflow/upgrade-benchmarks/{$task}/three-way-test.json", $ghFn);
+        if ($tw !== null) {
+            $extraCtx .= "\n\n=== وضعیتِ آزمونِ سه‌گانه (three-way-test.json) ===\n" . mb_substr($tw, 0, 2000);
+        }
+    }
+
+    // 3) Call Gemini API (generativelanguage.googleapis.com)
+    $model = rt_sc_gemini_model((string) ($acct['model'] ?? ''));
+    $url = trim((string) ($sec['url'] ?? ''));
+    if ($url === '' || !str_contains($url, 'generativelanguage.googleapis.com')) {
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
+    }
+
+    $needsDocGate = rt_sc_requires_owner_doc_gate($cmdText);
+    $sysPrompt = "تو مجریِ رسمیِ فرمان‌های مستقیمِ سشن (session-command) در هلدینگ روی موتورِ Gemini هستی.\n"
+        . "قواعدِ قطعی:\n"
+        . "۱) پاسخ را به فارسیِ روشن، کوتاه و محاوره‌ای بنویس (بدونِ حاشیه و بدونِ گزارشِ اداری).\n"
+        . "۲) در این اجرای خودکارِ هاست، ویرایشِ مستقیمِ سندهای ایجنت‌ها (SKILL.md / CLAUDE.md / Sys.registry) ممنوع است (single-writer-of-docs). اگر فرمانِ کاربر خواستارِ اعمالِ ارتقا روی سندها بود، هرگز ادعای انجام نکن؛ inbox_status را \"deferred-to-owner\" و next_status را \"waiting-user\" بگذار و روشن بگو چه چیزی آمادهٔ تأییدِ زندهٔ مالک است.\n"
+        . "۳) برای پرسش‌ها، پیگیریِ وضعیت، خلاصه‌سازی، تحلیل یا دستورهای غیرسندی، پاسخِ دقیق و کاربردی بده و inbox_status را \"done\" و next_status را \"idle\" (یا در صورتِ اتمامِ کاملِ کار \"done\") بگذار.\n"
+        . "۴) خروجی را **فقط** به‌صورتِ یک شیء JSON معتبر با همین کلیدها بده:\n"
+        . '{"reply_fa":"...","inbox_status":"done|deferred-to-owner","next_status":"idle|done|waiting-user","stage":"...","cursor":"...","handoff_note":"..."}';
+
+    $userPrompt = "شناسهٔ کار: {$task}\nشناسهٔ اجرا: {$runId}\nفایلِ فرمان: {$primary['name']}\n"
+        . "فرمانِ کاربر:\n{$cmdText}\n\n"
+        . "=== state.json فعلی ===\n" . json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n"
+        . "=== TASK.md ===\n" . mb_substr($taskMd, 0, 3000) . "\n\n"
+        . "=== ۱۵ خطِ آخرِ log.jsonl ===\n" . mb_substr($recentLog, 0, 4000) . "\n\n"
+        . "=== HANDOFF.md قبلی ===\n" . mb_substr($handoffMd, 0, 2000)
+        . $extraCtx;
+
+    $reqBody = (string) json_encode([
+        'systemInstruction' => ['parts' => [['text' => $sysPrompt]]],
+        'contents' => [['role' => 'user', 'parts' => [['text' => $userPrompt]]]],
+        'generationConfig' => [
+            'temperature' => 0.2,
+            'maxOutputTokens' => 1500,
+            'responseMimeType' => 'application/json',
+        ],
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+    $hdrs = [
+        'Content-Type: application/json',
+        'x-goog-api-key: ' . $token,
+        'User-Agent: routine-hohedoc-session-command',
+    ];
+
+    if ($gemFn !== null) {
+        [$code, $respBody] = $gemFn($url, $hdrs, $reqBody);
+        $code = (int) $code;
+    } else {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 45,
+            CURLOPT_POST => true,
+            CURLOPT_HTTPHEADER => $hdrs,
+            CURLOPT_POSTFIELDS => $reqBody,
+        ]);
+        $respBody = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+    }
+
+    if ($code === 429) {
+        return ['state' => 'pack', 'why' => "سقفِ مصرفِ {$alias} (429)", 'code' => 429, 'retry' => 3600];
+    }
+    if ($code === 401 || $code === 403) {
+        return ['state' => 'pack', 'why' => "کلیدِ Gemini API برای {$alias} رد شد (HTTP {$code})"];
+    }
+    if ($code < 200 || $code >= 300 || !is_string($respBody)) {
+        return ['state' => 'pack', 'why' => "پاسخِ خطا از Gemini API برای {$alias} (HTTP {$code})"];
+    }
+
+    if (function_exists('rt_ai_record_usage')) {
+        rt_ai_record_usage($cvar, $alias, 'gemini', $model, 'routine.session-command', $respBody);
+    }
+
+    $respJson = json_decode($respBody, true);
+    $rawText = '';
+    if (is_array($respJson)) {
+        foreach (($respJson['candidates'][0]['content']['parts'] ?? []) as $part) {
+            if (is_array($part) && isset($part['text'])) {
+                $rawText .= (string) $part['text'];
+            }
+        }
+    }
+    $parsed = rt_sc_parse_json_reply($rawText);
+    $replyFa = is_array($parsed) && trim((string) ($parsed['reply_fa'] ?? '')) !== ''
+        ? trim((string) $parsed['reply_fa'])
+        : trim($rawText);
+    if ($replyFa === '') {
+        return ['state' => 'pack', 'why' => "پاسخِ {$alias} خالی بود"];
+    }
+
+    // Enforce doc-edit safety gate regardless of model output
+    $inboxStatus = is_array($parsed) ? trim((string) ($parsed['inbox_status'] ?? 'done')) : 'done';
+    if (!in_array($inboxStatus, ['done', 'deferred-to-owner'], true)) $inboxStatus = 'done';
+    $nextStatus = is_array($parsed) ? trim((string) ($parsed['next_status'] ?? 'idle')) : 'idle';
+    if (!in_array($nextStatus, ['idle', 'done', 'waiting-user'], true)) $nextStatus = 'idle';
+    if ($needsDocGate) {
+        $inboxStatus = 'deferred-to-owner';
+        $nextStatus = 'waiting-user';
+    }
+
+    $newStage = is_array($parsed) && trim((string) ($parsed['stage'] ?? '')) !== ''
+        ? trim((string) $parsed['stage'])
+        : (string) ($state['stage'] ?? 'session-command');
+    $newCursor = is_array($parsed) && trim((string) ($parsed['cursor'] ?? '')) !== ''
+        ? mb_substr(trim((string) $parsed['cursor']), 0, 220)
+        : mb_substr($replyFa, 0, 180);
+    $handoffNote = is_array($parsed) && trim((string) ($parsed['handoff_note'] ?? '')) !== ''
+        ? trim((string) $parsed['handoff_note'])
+        : $replyFa;
+
+    // 4) Prepare atomic commit changes
+    $changes = [];
+    foreach ($batch as $idx => $bf) {
+        $d = $bf['data'];
+        $d['status'] = $inboxStatus;
+        $d['handled_utc'] = $nowIso;
+        $d['handled_by'] = $runId;
+        $d['handled_via'] = $alias . ' (' . $model . ')';
+        $d['handled_note'] = $idx === 0 ? mb_substr($newCursor, 0, 220) : 'تکراری؛ همراه با فرمانِ اصلی پردازش شد';
+        $changes[$bf['path']] = json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
+    }
+
+    $newState = array_merge($state, [
+        'stage' => $newStage,
+        'status' => $nextStatus,
+        'cursor' => $newCursor,
+        'holder' => null,
+        'updated_utc' => $nowIso,
+        'executor' => $alias,
+    ]);
+    $changes["{$base}/state.json"] = json_encode($newState, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n";
+
+    $cmdEntry = json_encode([
+        'ts' => $nowIso,
+        'actor' => $alias,
+        'kind' => 'command',
+        'text' => "[inbox: {$primary['name']}] {$cmdText} (run={$runId})",
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $resEntry = json_encode([
+        'ts' => $nowIso,
+        'actor' => $alias,
+        'kind' => 'result',
+        'text' => $replyFa,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $newLog = ($logRaw !== '' && !str_ends_with($logRaw, "\n") ? $logRaw . "\n" : $logRaw) . $cmdEntry . "\n" . $resEntry . "\n";
+    $changes["{$base}/log.jsonl"] = $newLog;
+
+    $newHandoff = "# دست‌به‌دستِ کارِ {$task}\n\n"
+        . "- **آخرین اجرا:** `{$runId}` · مجری: `{$alias}` (`{$model}`) · زمانِ UTC: `{$nowIso}`\n"
+        . "- **وضعیت:** `{$nextStatus}` · مرحله: `{$newStage}`\n"
+        . "- **فرمانِ پردازش‌شده:** `{$primary['name']}` ({$inboxStatus})\n\n"
+        . "## خلاصهٔ نتیجه\n\n{$handoffNote}\n";
+    $changes["{$base}/HANDOFF.md"] = $newHandoff;
+
+    $doneStatus = ($nextStatus === 'waiting-user') ? 'partial' : 'done';
+    $changes[$donePath] = json_encode([
+        'status' => $doneStatus,
+        'job' => 'session-command',
+        'run_id' => $runId,
+        'task' => $task,
+        'executor' => $alias,
+        'model' => $model,
+        'at_utc' => $nowIso,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+
+    $commitMsg = "live-session {$task}: پاسخِ جمنای برای {$primary['name']} ({$nextStatus}) [skip ci]\n\nEmployee-Type: gemini\nVia: api";
+    [$ok, $info] = rt_nightly_gh_commit($repoFull, $changes, $commitMsg, $ghFn);
+    if (!$ok) {
+        return ['state' => 'pack', 'why' => "ثبتِ نتیجه در گیت‌هاب شکست خورد ({$info})"];
+    }
+
+    return [
+        'state' => 'fired',
+        'via' => $alias . ' (gemini_session_runner)',
+        'fired_at' => time(),
+        'session' => $runId,
+        'commit' => $info,
+        'next_status' => $nextStatus,
+    ];
+}
