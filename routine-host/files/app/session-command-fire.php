@@ -45,10 +45,12 @@ function r_session_command_fire_one(string $file, string $task): bool {
     $d = new DateTime('now', new DateTimeZone('Asia/Tehran'));
     $runId = 'sc-' . $task . '-' . $d->format('YmdHi');
     $base = ['task' => $task, 'run' => $runId, 'at' => time()];
-    // a session fired for this task less than 5 minutes ago is probably still draining the inbox; keep the request
-    // file so the next tick after the window fires it (it used to be deleted here and the command was lost).
+    // Async sessions (Claude) take several minutes to drain the inbox (300s window);
+    // synchronous on-host Gemini runner finishes in seconds, so a 10s window allows rapid follow-ups (<1 min).
     $fs = @json_decode((string) @file_get_contents(f_control_var() . '/sc-fire-state.json'), true) ?: [];
-    if (($fs[$task]['state'] ?? '') === 'fired' && time() - (int) ($fs[$task]['at'] ?? 0) < 300) { return true; }
+    $prevVia = (string) ($fs[$task]['via'] ?? '');
+    $coalesceSec = str_contains($prevVia, 'gemini_session_runner') ? 10 : 300;
+    if (($fs[$task]['state'] ?? '') === 'fired' && time() - (int) ($fs[$task]['at'] ?? 0) < $coalesceSec) { return true; }
     @unlink($file);                                         // one try per request; the app shows progress from the ledger
     if (!r_armed() || !r_country_ok()) { sc_state($base + ['state' => 'failed', 'error' => !r_armed() ? 'firing is not armed' : 'host country not confirmed']); return false; }
     $jobs = r_jobs()['jobs'] ?? [];
@@ -69,6 +71,9 @@ function r_session_command_fire_one(string $file, string $task): bool {
                 if (array_key_exists('webhook_code', $aiRes)) $st['webhook_code'] = (int) $aiRes['webhook_code'];
                 sc_state($st);
                 r_log("session-command-fire {$runId} via " . ($st['via'] ?: 'ai-dispatch') . (isset($st['webhook_sent']) ? ' webhook=' . ($st['webhook_sent'] ? 'ok' : 'none') : ''));
+                if (str_contains((string) $st['via'], 'gemini_session_runner') && function_exists('r_session_command_watch')) {
+                    try { r_session_command_watch(); } catch (Throwable $e) { r_log('session-command-watch(sync) ' . substr($e->getMessage(), 0, 200)); }
+                }
                 return true;
             }
             sc_state($base + ['state' => 'failed', 'error' => (string) ($aiRes['why'] ?? 'dispatch failed')]);
