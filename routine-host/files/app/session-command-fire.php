@@ -76,8 +76,12 @@ function r_session_command_fire_one(string $file, string $task): bool {
                 }
                 return true;
             }
-            sc_state($base + ['state' => 'failed', 'error' => (string) ($aiRes['why'] ?? 'dispatch failed')]);
-            r_log("session-command-fire {$runId} failed: " . (string) ($aiRes['why'] ?? 'dispatch failed'));
+            $why = (string) ($aiRes['why'] ?? 'dispatch failed');
+            sc_state($base + ['state' => 'failed', 'error' => $why]);
+            r_log("session-command-fire {$runId} failed: {$why}");
+            if (function_exists('r_notify')) {
+                r_notify("⚠️ «{$task}» — اجرای فرمان متوقف شد: " . mb_substr($why, 0, 220));
+            }
             return false;
         }
     }

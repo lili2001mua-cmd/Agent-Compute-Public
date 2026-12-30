@@ -163,7 +163,8 @@ function rt_session_command_gemini_run(
         'contents' => [['role' => 'user', 'parts' => [['text' => $userPrompt]]]],
         'generationConfig' => [
             'temperature' => 0.2,
-            'maxOutputTokens' => 1500,
+            'maxOutputTokens' => 4096,
+            'thinkingConfig' => ['thinkingBudget' => 512],
             'responseMimeType' => 'application/json',
         ],
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -198,7 +199,8 @@ function rt_session_command_gemini_run(
         return ['state' => 'pack', 'why' => "کلیدِ Gemini API برای {$alias} رد شد (HTTP {$code})"];
     }
     if ($code < 200 || $code >= 300 || !is_string($respBody)) {
-        return ['state' => 'pack', 'why' => "پاسخِ خطا از Gemini API برای {$alias} (HTTP {$code})"];
+        $errSnippet = is_string($respBody) ? mb_substr(trim((string) preg_replace('/\s+/', ' ', $respBody)), 0, 140) : 'network';
+        return ['state' => 'pack', 'why' => "پاسخِ خطا از Gemini API برای {$alias} (HTTP {$code}: {$errSnippet})"];
     }
 
     if (function_exists('rt_ai_record_usage')) {
