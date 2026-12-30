@@ -479,6 +479,7 @@ function board_build(): array {
                 'tax_root' => $r ? ($tax[$r]['title'] ?? $r) : null, 'tax_sub' => ($r && $sb) ? ($tax[$r]['subs'][$sb] ?? $sb) : null];
     };
     $s3runs = board_step3_runs();
+    $s38map = board_step38_tests();
     $out = [];
     foreach ($by as $k => $es) {
         $ent = count(array_filter($es, fn($e) => !empty($e['entered_repo'])));
@@ -492,6 +493,8 @@ function board_build(): array {
         $outpool = $ps === null && !isset($closed[$k]) && !isset($docsClosed[$k]);
         $allpass = $pr && count(array_filter($pr, fn($x) => $x === 'pass')) === count($pr);
         $isclosed = isset($closed[$k]) || $ps === 'بسته‌شده' || isset($docsClosed[$k]) || ($outpool && $allpass);
+        $s38 = $s38map[$k] ?? null;
+        $s38pass = is_array($s38) && !empty($s38['passed']);
         $flags = [];
         if ($isclosed) {
             $step = '4';
@@ -499,6 +502,10 @@ function board_build(): array {
                  : (preg_match('/^(b\d+|1[\w-]{20,})/', $k) ? 'پاک‌شده از استخر بی اجرای بستن؛ آزمون‌ها قبول' : 'بیرون از استخر؛ آزمون‌ها قبول'));
             if (!isset($fb[$k]) && !$outpool) $flags[] = 'بی برداشتِ بازخوردِ گامِ ۳ بسته شد';
             if ($hi > 0 && $ent === 0) $flags[] = 'ردیفِ نمرهٔ ۶ به بالا وارد مخزن نشد';
+        } elseif ($s38pass) {
+            $step = '3.8';
+            $ver = (string) ($s38['verdict'] ?? 'locked');
+            $sub = ($s38['count'] ?? 3) . ' سناریو سبز · قفل: ' . $ver;
         } elseif ($pr) {
             $step = '3.6';
             $sub = count($pr) . ' کاوشگر · ' . ($allpass ? 'آزمون پاس' : (in_array('fail', $pr, true) ? 'آزمون رد' : 'آزمون نشده'));
@@ -565,17 +572,24 @@ function board_build(): array {
             $rt = (int) ($prE[$pi]['t'] ?? 0);
             $step36res[] = 'کاوشگرِ ' . ($pi + 1) . ': ' . $lbl . ($rt ? ' · ' . board_tehran_hm($rt) : '');
         }
+        $step38res = [];
+        if ($s38pass) {
+            $step38res[] = 'سناریوهای آینده: ' . (int) ($s38['count'] ?? 3) . ' از ' . (int) ($s38['count'] ?? 3) . ' سبز';
+            $ver38 = (string) ($s38['verdict'] ?? '');
+            $lk38 = (string) ($s38['lock_id'] ?? '');
+            if ($ver38 !== '') $step38res[] = 'قفل‌ساز (discipline-monitor): ' . $ver38 . ($lk38 !== '' ? ' · ' . $lk38 : '');
+        }
         $step4res = [];
         if ($isclosed) { $step4res[] = $sub; foreach ($flags as $fl) $step4res[] = $fl; }
         $out[] = ['key' => $k, 'title' => $title, 'step' => $step, 'sub' => $sub, 'flags' => $flags,
                   'session' => $session, 'kind' => $kind, 'link' => $links[$k] ?? null,
                   'prompt' => $kind === 'nightly' ? 'گامِ ۳ · ' . $k . ' · ' . mb_substr($title, 0, 60) : null,
                   'closed_utc' => $closedAt, 'closed_j' => $closedAt ? ctl_jalali(strtotime($closedAt)) : '',
-                  'step36_result' => $step36res, 'step4_result' => $step4res,
+                  'step36_result' => $step36res, 'step38_result' => $step38res, 'step4_result' => $step4res,
                   'date' => min(array_map(fn($e) => (string) ($e['date'] ?? ''), $es) ?: ['']), 'rows' => count($es),
-                  // بذرِ «زمانِ ورود به مرحله» برای بسته‌ای که تابلو بارِ اول می‌بیند (۱۴۰۵-۰۸-۲۱): بستن ⇐ closed_utc ؛ ۳٫۶ ⇐ آخرین کاوشگر؛
+                  // بذرِ «زمانِ ورود به مرحله» برای بسته‌ای که تابلو بارِ اول می‌بیند (۱۴۰۵-۰۸-۲۱): بستن ⇐ closed_utc ؛ ۳٫۸ ⇐ tested_at_utc ؛ ۳٫۶ ⇐ آخرین کاوشگر؛
                   // بقیه ⇐ اولین کامیتِ ردیفِ دفترِ گامِ ۳
-                  '_seed' => $isclosed ? (strtotime($closedAt) ?: 0) : ($pr ? max(array_map(fn($x) => (int) ($x['t'] ?? 0), $prE)) : (strtotime((string) ($first[0]['at'] ?? '')) ?: 0))]
+                  '_seed' => $isclosed ? (strtotime($closedAt) ?: 0) : ($s38pass && !empty($s38['ts']) ? (int) $s38['ts'] : ($pr ? max(array_map(fn($x) => (int) ($x['t'] ?? 0), $prE)) : (strtotime((string) ($first[0]['at'] ?? '')) ?: 0)))]
                 + $about($k) + ['map' => array_map(fn($e) => ['node' => board_leaf((string) ($e['leaf'] ?? '')), 'dest' => board_dest((string) ($e['destination'] ?? '')),
                     'score' => (int) ($e['score'] ?? 0), 'consulted' => array_values(array_filter((array) ($e['consulted'] ?? []), 'is_string')),
                     'name' => board_pname((string) ($e['point'] ?? '')), 'point' => (string) ($e['point'] ?? ''),
@@ -669,10 +683,57 @@ function board_build(): array {
         if ($c !== 0) return $c;
         return strnatcasecmp((string) ($b['key'] ?? ''), (string) ($a['key'] ?? ''));
     });
-    $count = ['3' => 0, 'up' => 0, '3.6' => 0, '4' => 0];
+    $count = ['3' => 0, 'up' => 0, '3.6' => 0, '3.8' => 0, '4' => 0];
     foreach ($out as $b) $count[$b['step']]++;
     return ['at' => time(), 'population' => count($out), 'count' => $count, 'queue' => $queue,
             'linked' => count(array_filter($out, fn($b) => $b['session'] || $b['kind'] === 'nightly')), 'bundles' => $out];
+}
+
+/** key => ['passed' => bool, 'count' => int, 'verdict' => string, 'lock_id' => string, 'ts' => int]
+ *  Reads Memory-Workflow/upgrade-routing-tests/<key>/step38-routing-test.json, cached by directory sha. */
+function board_step38_tests(): array {
+    [$c, $ls] = gh('GET', '/repos/' . CTL_REPO . '/contents/Memory-Workflow/upgrade-routing-tests?ref=' . CTL_BRANCH);
+    if ($c !== 200 || !is_array($ls)) return [];
+    $cache = board_read('step38-tests.json', []);
+    $out = [];
+    $next = [];
+    foreach ($ls as $d) {
+        $k = (string) ($d['name'] ?? '');
+        if (($d['type'] ?? '') !== 'dir' || !preg_match('/^b[0-9]{1,8}$/', $k)) continue;
+        $sha = (string) ($d['sha'] ?? '');
+        if ($sha !== '' && isset($cache[$k]) && ($cache[$k]['sha'] ?? '') === $sha && is_array($cache[$k]['val'] ?? null)) {
+            $next[$k] = $cache[$k];
+            $out[$k] = $cache[$k]['val'];
+            continue;
+        }
+        $raw = gh_raw("Memory-Workflow/upgrade-routing-tests/{$k}/step38-routing-test.json");
+        if (!is_string($raw) || trim($raw) === '') continue;
+        $j = json_decode($raw, true);
+        if (!is_array($j)) continue;
+        $scs = is_array($j['scenarios'] ?? null) ? $j['scenarios'] : [];
+        $total = count($scs);
+        $passedCnt = 0;
+        foreach ($scs as $sc) {
+            if (!is_array($sc)) continue;
+            if (!empty($sc['passed']) || strtolower(trim((string) ($sc['route_result'] ?? ''))) === 'pass') {
+                $passedCnt++;
+            }
+        }
+        $dm = is_array($j['discipline_monitor'] ?? null) ? $j['discipline_monitor'] : [];
+        $isPass = !empty($j['all_passed']) || ($total >= 3 && $passedCnt === $total && !empty($dm['present']));
+        $ts = !empty($j['tested_at_utc']) ? (int) strtotime((string) $j['tested_at_utc']) : 0;
+        $val = [
+            'passed' => $isPass,
+            'count' => $passedCnt,
+            'verdict' => (string) ($dm['verdict'] ?? ''),
+            'lock_id' => (string) ($dm['lock_id'] ?? ''),
+            'ts' => $ts,
+        ];
+        $next[$k] = ['sha' => $sha, 'val' => $val];
+        $out[$k] = $val;
+    }
+    board_write('step38-tests.json', $next);
+    return $out;
 }
 
 /** key => status of the latest routine-host run of step 3 (Memory-Workflow/routine-host/runs/step3-<key>-<ts>.*.json),
