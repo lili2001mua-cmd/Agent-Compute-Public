@@ -1,11 +1,11 @@
 <?php
-// Phase 12 — internal-only job: purge a closed bundle's own messages from allowlisted Trainer Telegram channels.
+// Phase 12 — internal-only job: purge a closed bundle's posts from allowlisted Trainer Telegram channels.
 // Enqueued by sibling routine-host (session-command-fire.php) immediately after Step 4 closes a bundle on main.
 // Safety fences:
 //   - Internal only (roles => [] in registry.php; never callable from the public HTTP door).
 //   - Only touches allowlisted Trainer channels of kind archive/panel/created (never source or arbitrary chats).
-//   - Only deletes messages sent by our own account (out=true) that either match tg_fwd_rows() for $key
-//     or explicitly contain the exact bundle key (\bb<digits>\b) plus their grouped_id media album companions.
+//   - Uses messages.search(q: $key) across full channel history + tg_fwd_rows() for $key, matching exact \bb<id>\b
+//     plus any album companions sharing grouped_id.
 
 require_once __DIR__ . '/phase6.php';
 
@@ -42,18 +42,20 @@ function job_step4_purge_channel(array $a, callable $hb): array {
     $byChat = [];
 
     foreach ($targets as $peer => $title) {
-        $hb(['phase' => 'scan', 'key' => $key, 'chat' => $title]);
+        $hb(['phase' => 'search', 'key' => $key, 'chat' => $title]);
         $matchedIds = [];
         $matchedGroups = [];
-        $allMsgs = [];
+        $isChan = tg_is_channel($peer);
 
-        // Scan up to 300 recent messages (3 pages of 100) in this Trainer channel
-        $offsetId = 0;
-        for ($page = 0; $page < 3; $page++) {
-            $res = $api->messages->getHistory(
+        // Full-history server-side search for $key in this allowlisted Trainer channel (handles bundles of any age)
+        try {
+            $res = $api->messages->search(
                 peer: tg_ip($peer),
-                offset_id: $offsetId,
-                offset_date: 0,
+                q: $key,
+                filter: ['_' => 'inputMessagesFilterEmpty'],
+                min_date: 0,
+                max_date: 0,
+                offset_id: 0,
                 add_offset: 0,
                 limit: 100,
                 max_id: 0,
@@ -61,39 +63,47 @@ function job_step4_purge_channel(array $a, callable $hb): array {
                 hash: 0
             );
             $msgs = is_array($res['messages'] ?? null) ? $res['messages'] : [];
-            if (!$msgs) break;
             foreach ($msgs as $m) {
                 if (!is_array($m) || empty($m['id'])) continue;
-                $mid = (int) $m['id'];
-                $offsetId = $offsetId === 0 ? $mid : min($offsetId, $mid);
-                if (empty($m['out'])) continue; // fence: own messages only
-                $allMsgs[$mid] = $m;
+                if (!$isChan && empty($m['out'])) continue;
                 $txt = (string) ($m['message'] ?? '');
                 if ($txt !== '' && preg_match($pattern, $txt)) {
+                    $mid = (int) $m['id'];
                     $matchedIds[$mid] = true;
                     if (!empty($m['grouped_id'])) {
-                        $matchedGroups[(string) $m['grouped_id']] = true;
+                        $matchedGroups[(string) $m['grouped_id']] = $mid;
                     }
                 }
             }
-            if (count($msgs) < 100) break;
+        } catch (Throwable $e) {
+            tg_log('step4_purge', "key={$key} search_err peer={$peer} " . substr($e->getMessage(), 0, 120));
         }
 
-        // Include media album companions sharing grouped_id with any matched caption message
+        // Fetch neighbor IDs around any matched album caption to include grouped_id media companions
         if ($matchedGroups) {
-            foreach ($allMsgs as $mid => $m) {
-                $gid = (string) ($m['grouped_id'] ?? '');
-                if ($gid !== '' && isset($matchedGroups[$gid])) {
-                    $matchedIds[$mid] = true;
+            $probeIds = [];
+            foreach ($matchedGroups as $anchorId) {
+                for ($d = -10; $d <= 10; $d++) {
+                    if ($anchorId + $d > 0) $probeIds[$anchorId + $d] = true;
+                }
+            }
+            $probeList = array_keys($probeIds);
+            foreach (array_chunk($probeList, 100) as $ch) {
+                foreach (tg_get_msgs($api, $peer, $ch) as $m) {
+                    if (!is_array($m) || empty($m['id'])) continue;
+                    $gid = (string) ($m['grouped_id'] ?? '');
+                    if ($gid !== '' && isset($matchedGroups[$gid])) {
+                        $matchedIds[(int) $m['id']] = true;
+                    }
                 }
             }
         }
 
-        // Also include verified own forwarded archive messages from forwarded.jsonl
+        // Also include verified forwarded archive messages from forwarded.jsonl
         if (!empty($fwdByPeer[$peer])) {
             $fids = array_values(array_unique(array_map('intval', $fwdByPeer[$peer])));
             foreach (tg_get_msgs($api, $peer, $fids) as $i => $m) {
-                if ($m && !empty($m['out'])) {
+                if ($m && ($isChan || !empty($m['out']))) {
                     $matchedIds[$fids[$i]] = true;
                 }
             }
@@ -103,11 +113,10 @@ function job_step4_purge_channel(array $a, callable $hb): array {
         sort($ids);
         if (!$ids) continue;
 
-        // Delete in batches of 50 respecting channel rate limit
         $deletedCount = 0;
         foreach (array_chunk($ids, 50) as $chunk) {
             tg_rate('edit_hour');
-            if (tg_is_channel($peer)) {
+            if ($isChan) {
                 $api->channels->deleteMessages(channel: tg_ip($peer), id: $chunk);
             } else {
                 $api->messages->deleteMessages(revoke: true, id: $chunk);
