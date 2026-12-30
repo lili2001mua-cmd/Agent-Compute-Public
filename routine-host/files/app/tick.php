@@ -38,6 +38,22 @@ if (!$__isPrimary) {
         require_once __DIR__ . '/ai-dispatch.php';
         try { r_clock_tick(fn(array $job, string $runId): bool => r_standby_covers($pj, $runId)); }
         catch (Throwable $e) { r_log('standby-cover ' . substr($e->getMessage(), 0, 200)); }
+        // Still drain local phone-triggered queues (sc-req, fire-req, step4-req, aron-build-req) on THIS bridge's
+        // sibling control-host disk — Bridge 1 cannot see Bridge 2's local disk, so draining them never double-fires.
+        require_once __DIR__ . '/step3-fire.php';
+        require_once __DIR__ . '/step4-fire.php';
+        require_once __DIR__ . '/session-command-fire.php';
+        require_once __DIR__ . '/aron-build-fire.php';
+        $__t0 = (int) ($_SERVER['REQUEST_TIME'] ?? time());
+        $__poll = (int) (getenv('R_POLL_SECONDS') !== false ? getenv('R_POLL_SECONDS') : 240);
+        do {
+            try { r_step3_fire(); } catch (Throwable $e) { r_log('step3-fire(standby) ' . substr($e->getMessage(), 0, 200)); }
+            try { r_step4_fire(); } catch (Throwable $e) { r_log('step4-fire(standby) ' . substr($e->getMessage(), 0, 200)); }
+            try { r_session_command_fire(); } catch (Throwable $e) { r_log('session-command-fire(standby) ' . substr($e->getMessage(), 0, 200)); }
+            try { r_aron_build_fire(); } catch (Throwable $e) { r_log('aron-build-fire(standby) ' . substr($e->getMessage(), 0, 200)); }
+            if (time() - $__t0 >= $__poll - 10) break;
+            sleep(10);
+        } while (true);
         flock($lock, LOCK_UN);
         exit;
     }
