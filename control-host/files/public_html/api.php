@@ -512,15 +512,43 @@ if ($op === 'session-chat') {
     $st = is_string($stRaw) ? (json_decode($stRaw, true) ?: []) : [];
     $msgs = [];
 
-    // 1) User messages from inbox/ (up to last 15)
+    // 1) User messages from inbox/ (up to last 8, fetched in parallel via curl_multi to stay <1s)
     [$ic, $il] = gh('GET', '/repos/' . CTL_REPO . '/contents/' . $base . '/inbox?ref=' . CTL_BRANCH);
     if ($ic === 200 && is_array($il)) {
         $jfiles = array_values(array_filter($il, fn($f) => is_array($f) && str_ends_with((string) ($f['name'] ?? ''), '.json')));
         usort($jfiles, fn($a, $b) => strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
-        foreach (array_slice($jfiles, -15) as $f) {
-            $raw = gh_raw($base . '/inbox/' . $f['name']);
-            $j = is_string($raw) ? json_decode($raw, true) : null;
+        $slice = array_slice($jfiles, -8);
+        $mh = curl_multi_init();
+        $chs = [];
+        $tok = ctl_gh_token();
+        foreach ($slice as $idx => $f) {
+            $ch = curl_init('https://api.github.com/repos/' . CTL_REPO . '/contents/' . rawurlencode_path($base . '/inbox/' . $f['name']) . '?ref=' . CTL_BRANCH);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 15,
+                CURLOPT_HTTPHEADER => [
+                    'Authorization: Bearer ' . $tok,
+                    'Accept: application/vnd.github.raw',
+                    'X-GitHub-Api-Version: 2022-11-28',
+                    'User-Agent: control-hohedoc',
+                ],
+            ]);
+            curl_multi_add_handle($mh, $ch);
+            $chs[$idx] = $ch;
+        }
+        do {
+            $mrc = curl_multi_exec($mh, $active);
+            if ($active) curl_multi_select($mh, 0.2);
+        } while ($active && $mrc === CURLM_OK);
+        foreach ($chs as $idx => $ch) {
+            $raw = curl_multi_getcontent($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_multi_remove_handle($mh, $ch);
+            curl_close($ch);
+            if ($code !== 200 || !is_string($raw)) continue;
+            $j = json_decode($raw, true);
             if (!is_array($j) || empty($j['text'])) continue;
+            if ((string) ($j['status'] ?? '') === 'cancelled') continue;
             $msgs[] = [
                 'role' => 'user',
                 'text' => (string) $j['text'],
@@ -528,15 +556,18 @@ if ($op === 'session-chat') {
                 'status' => (string) ($j['status'] ?? 'pending'),
             ];
         }
+        curl_multi_close($mh);
     }
 
-    // 2) AI replies / checkpoints from log.jsonl (up to last 30 lines)
+    // 2) AI replies / checkpoints from log.jsonl (up to last 30 lines; skip raw command echo lines)
     $logRaw = gh_raw($base . '/log.jsonl');
     if (is_string($logRaw) && trim($logRaw) !== '') {
         $lines = array_values(array_filter(array_map('trim', explode("\n", $logRaw)), fn($x) => $x !== ''));
         foreach (array_slice($lines, -30) as $ln) {
             $j = json_decode($ln, true);
             if (!is_array($j)) continue;
+            $kind = (string) ($j['kind'] ?? 'note');
+            if ($kind === 'command') continue;
             $txt = trim((string) ($j['msg'] ?? $j['text'] ?? $j['note'] ?? $j['cursor'] ?? ''));
             if ($txt === '') continue;
             $at = isset($j['at']) && is_numeric($j['at']) ? (int) $j['at'] : (strtotime((string) ($j['at'] ?? $j['ts'] ?? $j['utc'] ?? '')) ?: 0);
@@ -544,7 +575,7 @@ if ($op === 'session-chat') {
                 'role' => 'ai',
                 'text' => $txt,
                 'at' => $at,
-                'kind' => (string) ($j['kind'] ?? 'note'),
+                'kind' => $kind,
             ];
         }
     }
