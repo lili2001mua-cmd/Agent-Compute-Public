@@ -1,5 +1,5 @@
 {
-  "version": "20261230104002",
+  "version": "20261230105317",
   "files": {
     "app/ai-dispatch.php": "a50ebac268a12c4c49b97fabf3570a52a01f7214d95d3aab451f637f166dc933",
     "app/aron-build-fire.php": "08ca8da36d78c346d727c88fe80437a8eed01b1c1730f00b734dec7d517c3abb",
@@ -8,7 +8,7 @@
     "app/jobs.json": "8925f2b474fbf58299e7d1612eb7c7c346975a8c239f773d0486ff18a38ba70c",
     "app/lib.php": "5c222b92f83b5cf9114da9efb69fe2e9d289f71ce67fd3f5779121c00128904c",
     "app/nightly_openai_runner.php": "a3250d694116edac40300971abab734d1cc9800355fff22da93421a25921de6d",
-    "app/session-command-fire.php": "33c161e498e51ac5036d91a71d0646b61624d50e998a297f351e151a9ebf856e",
+    "app/session-command-fire.php": "a98943e5c5a83c17369b8f411f5a39e06f65bcd1436f951d16ba53b533420f7e",
     "app/session_command_gemini_runner.php": "808d297d5ed61750245665761b582f8c6f2844428e5bfb04cd0c23092860f4a0",
     "app/step3-fire.php": "50fc74461703799cd343147b68139307ec04eb9bda87de9b6b106b52d04882b3",
     "app/step3_openai_gemini_runner.php": "98c7d4605a6e17c8949adf970518b8a2f5d48510c867be31fda186e767b6aefc",

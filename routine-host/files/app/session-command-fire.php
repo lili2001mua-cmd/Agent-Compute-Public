@@ -60,11 +60,13 @@ function r_session_command_fire_one(string $file, string $task): bool {
     $prevVia = (string) ($fs[$task]['via'] ?? '');
     $coalesceSec = str_contains($prevVia, 'gemini_session_runner') ? 10 : 300;
     if (($fs[$task]['state'] ?? '') === 'fired' && time() - (int) ($fs[$task]['at'] ?? 0) < $coalesceSec) { return true; }
-    @unlink($file);                                         // one try per request; the app shows progress from the ledger
-    if (!r_armed() || !r_country_ok()) { sc_state($base + ['state' => 'failed', 'error' => !r_armed() ? 'firing is not armed' : 'host country not confirmed']); return false; }
+    $q = json_decode((string) @file_get_contents($file), true) ?: [];
+    if ((int) ($q['next_try_at'] ?? 0) > time()) { return true; }
+    $attempts = (int) ($q['attempts'] ?? 0);
+    if (!r_armed() || !r_country_ok()) { @unlink($file); sc_state($base + ['state' => 'failed', 'error' => !r_armed() ? 'firing is not armed' : 'host country not confirmed']); return false; }
     $jobs = r_jobs()['jobs'] ?? [];
     $job = null; foreach ($jobs as $j) if (($j['id'] ?? '') === 'session-command') $job = $j;
-    if (!$job) { sc_state($base + ['state' => 'failed', 'error' => 'session-command missing from jobs.json']); return false; }
+    if (!$job) { @unlink($file); sc_state($base + ['state' => 'failed', 'error' => 'session-command missing from jobs.json']); return false; }
     $runbook = (string) ($job['runbook'] ?? 'Memory-Routine-Runbook/session-relay.md');
     if (is_file(__DIR__ . '/ai-dispatch.php')) {
         require_once __DIR__ . '/ai-dispatch.php';
@@ -75,6 +77,7 @@ function r_session_command_fire_one(string $file, string $task): bool {
         ]);
         if ($aiRes !== null) {
             if (($aiRes['state'] ?? '') === 'fired') {
+                @unlink($file);
                 $st = $base + ['state' => 'fired', 'session' => (string) ($aiRes['session'] ?? ''), 'via' => (string) ($aiRes['via'] ?? '')];
                 if (array_key_exists('webhook_sent', $aiRes)) $st['webhook_sent'] = (bool) $aiRes['webhook_sent'];
                 if (array_key_exists('webhook_code', $aiRes)) $st['webhook_code'] = (int) $aiRes['webhook_code'];
@@ -86,6 +89,18 @@ function r_session_command_fire_one(string $file, string $task): bool {
                 return true;
             }
             $why = (string) ($aiRes['why'] ?? 'dispatch failed');
+            $code = (int) ($aiRes['code'] ?? 0);
+            $isTransient = ($code !== 429) && (str_contains($why, '503') || str_contains($why, '502') || str_contains($why, '504') || str_contains($why, 'HTTP 0') || str_contains($why, 'network'));
+            if ($isTransient && $attempts < 2) {
+                $q['attempts'] = $attempts + 1;
+                $q['next_try_at'] = time() + 20;
+                $q['last_error'] = mb_substr($why, 0, 140);
+                @file_put_contents($file . '.tmp', json_encode($q, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+                @rename($file . '.tmp', $file);
+                r_log("session-command-fire {$runId} transient failure (attempt " . ($attempts + 1) . "/3), will retry in 20s: {$why}");
+                return true;
+            }
+            @unlink($file);
             sc_state($base + ['state' => 'failed', 'error' => $why]);
             r_log("session-command-fire {$runId} failed: {$why}");
             if (function_exists('r_notify')) {
@@ -94,6 +109,7 @@ function r_session_command_fire_one(string $file, string $task): bool {
             return false;
         }
     }
+    @unlink($file);
     $keys = r_keys()['keys'];
     $health = r_read_json('keys-health.json');
     $scope = $job['account_class'];
