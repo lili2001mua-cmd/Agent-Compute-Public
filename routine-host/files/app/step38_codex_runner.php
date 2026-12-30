@@ -308,7 +308,8 @@ function rt_step38_call_gemini(string $token, string $model, string $instruction
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 45,
+            CURLOPT_CONNECTTIMEOUT => 15,
+            CURLOPT_TIMEOUT => 75,
             CURLOPT_POST => true,
             CURLOPT_HTTPHEADER => $hdrs,
             CURLOPT_POSTFIELDS => $reqBody,
@@ -324,9 +325,12 @@ function rt_step38_call_gemini(string $token, string $model, string $instruction
     if ($code === 0) {
         [$code, $respBody] = $doCall($usedModel, 'LOW');
     }
-    if (($code === 503 || $code === 429) && strtolower($usedModel) !== 'gemini-4-hydrogen') {
+    if (($code === 503 || $code === 429 || $code === 0) && strtolower($usedModel) !== 'gemini-4-hydrogen') {
         $usedModel = 'gemini-4-hydrogen';
-        [$code, $respBody] = $doCall($usedModel, 'MEDIUM');
+        [$code, $respBody] = $doCall($usedModel, 'LOW');
+        if ($code === 0) {
+            [$code, $respBody] = $doCall($usedModel, 'MINIMAL');
+        }
     }
     $text = '';
     if ($code >= 200 && $code < 300) {
