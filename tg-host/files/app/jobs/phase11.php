@@ -341,7 +341,9 @@ function job_button_deliver(array $a, callable $hb, string $role = 'read'): arra
     }
 
     $fwdIds = [];
-    tg_mp_with(tg_session_dir(), function ($api) use ($from, $to, $ids, &$fwdIds) {
+    $sourcePurged = false;
+    $hasDrive = !empty($st['drive_files']['uploaded']) && is_array($st['drive_files']['uploaded']);
+    tg_mp_with(tg_session_dir(), function ($api) use ($from, $to, $ids, $hasDrive, $key, &$fwdIds, &$sourcePurged) {
         $u = $api->messages->forwardMessages(from_peer: tg_ip($from), to_peer: tg_ip($to), id: $ids, drop_author: true);
         foreach ((array) ($u['updates'] ?? []) as $upd) {
             if (in_array($upd['_'] ?? '', ['updateNewChannelMessage', 'updateNewMessage'], true) && !empty($upd['message']['id'])) {
@@ -350,7 +352,22 @@ function job_button_deliver(array $a, callable $hb, string $role = 'read'): arra
                 $fwdIds[] = (int) $upd['id'];
             }
         }
-        return ['forwarded' => $fwdIds];
+        // Safe source purge: delete from Instant Saver ONLY after verified forward to archive channel + Drive upload
+        if ($fwdIds && $hasDrive && $ids) {
+            try {
+                $isChannel = $from <= -1000000000000;
+                if ($isChannel) {
+                    $api->channels->deleteMessages(channel: $from, id: $ids);
+                } else {
+                    $api->messages->deleteMessages(revoke: true, id: $ids);
+                }
+                $sourcePurged = true;
+                tg_log('chain', "button_deliver purged source {$key} ids=" . implode(',', $ids));
+            } catch (Throwable $e) {
+                tg_log('chain', "button_deliver purge warn {$key}: " . substr($e->getMessage(), 0, 160));
+            }
+        }
+        return ['forwarded' => $fwdIds, 'source_purged' => $sourcePurged];
     }, 300);
 
     sort($fwdIds);
@@ -363,10 +380,12 @@ function job_button_deliver(array $a, callable $hb, string $role = 'read'): arra
         'key' => $key,
         'link' => $link,
         'forwarded_ids' => $fwdIds,
+        'source_purged' => $sourcePurged,
+        'source_purged_ids' => $sourcePurged ? $ids : [],
         'at' => time(),
     ]);
-    tg_log('chain', "button_deliver done {$key} link={$link}");
-    return ['done' => true, 'key' => $key, 'link' => $link];
+    tg_log('chain', "button_deliver done {$key} link={$link} source_purged=" . ($sourcePurged ? '1' : '0'));
+    return ['done' => true, 'key' => $key, 'link' => $link, 'source_purged' => $sourcePurged];
 }
 
 /** Internal job: revoke temporary Drive reader permissions after enrich.yml finishes. */

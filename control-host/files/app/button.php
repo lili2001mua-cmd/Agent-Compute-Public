@@ -346,6 +346,10 @@ function btn_consume_delivered(): void {
                 'forwarded_ids' => array_values(array_map('intval', (array) ($d['forwarded_ids'] ?? []))),
                 'archived_utc' => gmdate('Y-m-d\TH:i:s\Z'),
             ];
+            if (!empty($d['source_purged'])) {
+                if (!is_array($st['purge'] ?? null)) $st['purge'] = [];
+                $st['purge']['source_utc'] = gmdate('Y-m-d\TH:i:s\Z');
+            }
             btn_commit_files([$stPath => json_encode($st, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n"],
                 "host-bridge: ثبتِ پیوندِ کانالِ آرشیو برای {$key}");
         }

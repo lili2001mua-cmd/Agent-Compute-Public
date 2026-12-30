@@ -60,6 +60,8 @@ ok(board_telegram_link('https://www.instagram.com/reel/DhXyihKRBY0/') === '', 'b
 ok(board_telegram_link(null, 'https://www.instagram.com/reel/X/', 'https://t.me/c/3977407606/1808') === 'https://t.me/c/3977407606/1808', 'board_telegram_link skips non-Telegram URLs and picks Telegram link');
 $boardCode = (string) file_get_contents($root . '/control-host/files/app/board.php');
 ok(!str_contains($boardCode, "\$s['source_url']"), 'board.php does not fall back to pool source_url (Instagram)');
+$p11Code = (string) file_get_contents($root . '/tg-host/files/app/jobs/phase11.php');
+ok(str_contains($p11Code, 'deleteMessages') && str_contains($p11Code, 'source_purged'), 'phase11.php purges source messages after verified archive forward');
 
 // Cleanup
 @unlink($tmpCtl . '/button-state.json');
