@@ -162,6 +162,28 @@ ok(empty($committed3), '429 writes nothing to GitHub');
 $genRes = rt_ai_dispatch_gemini_api('routine.custom', 'custom', 'run-1', 'acct-gemini-main', $acct, $sec, ['instruction' => 'سلام'], $tmpVar, $gemOk);
 ok($genRes['state'] === 'fired' && str_contains((string) ($genRes['via'] ?? ''), 'gemini_api'), 'generic Gemini API dispatch succeeds');
 
+// 6) Step 3.6 concise before/after report infrastructure
+ok(rt_sc_is_step36_command('گامِ یگانهٔ ۳٫۶ (آزمونِ سه‌گانه) را اجرا کن'), 'detects Persian Step 3.6 command');
+ok(rt_sc_is_step36_command('تستِ سه‌مرحله‌ایِ گامِ 3.6'), 'detects Latin 3.6 command');
+ok(!rt_sc_is_step36_command('وضعیت چیست؟'), 'does not misclassify plain status query as Step 3.6');
+
+$files36 = [
+    'Memory-Workflow/live-sessions/b9491/inbox/20261230-103000.json' => json_encode(['text' => 'گامِ یگانهٔ ۳٫۶ (آزمونِ سه‌گانه) را برای b9491 اجرا کن', 'at' => 1798626600, 'device' => 'phone1', 'status' => 'pending'], JSON_UNESCAPED_UNICODE),
+    'Memory-Workflow/live-sessions/b9491/state.json' => json_encode(['stage' => '3.6-three-way-test', 'status' => 'idle'], JSON_UNESCAPED_UNICODE),
+    'Memory-Workflow/upgrade-benchmarks/b9491/pre-upgrade-answer.md' => 'قبل از ارتقا: فقط کرومیوم سنگین پیشنهاد می‌شد (نمره ۳).',
+    'Memory-Workflow/upgrade-benchmarks/b9491/post-upgrade-draft-answer.md' => 'بعد از ارتقا: Obscura کم‌رم با دو مرز پیشنهاد می‌شود (نمره ۹).',
+];
+$capturedBody36 = '';
+$gemCapture36 = function (string $url, array $hdrs, string $body) use (&$capturedBody36, $gemOk): array {
+    $capturedBody36 = $body;
+    return $gemOk($url, $hdrs, $body);
+};
+$committed36 = [];
+$res36 = rt_session_command_gemini_run('b9491', 'sc-b9491-202612301400', 'acct-gemini-main', $acct, $sec, $tmpVar, make_mock_gh($files36, $committed36), $gemCapture36);
+ok($res36['state'] === 'fired', 'Step 3.6 command runs cleanly');
+ok(str_contains($capturedBody36, 'چه چیزی ارتقا پیدا کرد') && str_contains($capturedBody36, 'قبل از ارتقا') && str_contains($capturedBody36, 'بعد از ارتقا'), 'Step 3.6 prompt enforces 3-part before/after summary');
+ok(str_contains($capturedBody36, 'قبل از ارتقا: فقط کرومیوم') && str_contains($capturedBody36, 'بعد از ارتقا: Obscura کم‌رم'), 'Step 3.6 loads pre-upgrade and post-upgrade answers into context');
+
 @unlink($tmpVar . '/ai-token-usage.jsonl');
 @rmdir($tmpVar);
 

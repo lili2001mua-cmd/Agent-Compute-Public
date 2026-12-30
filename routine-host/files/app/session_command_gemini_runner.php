@@ -43,6 +43,11 @@ function rt_sc_requires_owner_doc_gate(string $cmdText): bool {
     return (bool) preg_match('/(اعمالِ?\s+(?:همهٔ\s+)?پیشنهاد(?:های)?\s+ارتقا|اجرای\s+نگاشت|ویرایشِ?\s+سند|ارتقا(?:ی)?\s+را\s+اعمال\s+کن|SKILL\.md|CLAUDE\.md|ledger\.json|probes\.yaml|step38-routing-test\.json|گامِ?\s*۳[٫\.]۸)/u', $cmdText);
 }
 
+/** Detect whether a command is running Step 3.6 (three-way comparative upgrade test). */
+function rt_sc_is_step36_command(string $cmdText): bool {
+    return (bool) preg_match('/(گامِ?\s*(?:یگانهٔ\s*)?۳[٫\.]۶|3\.6|آزمونِ?\s*سه‌گانه|تستِ?\s*سه‌مرحله|three-way-test)/u', $cmdText);
+}
+
 /** Execute one session-command run via Gemini API on Germany routine-host. */
 function rt_session_command_gemini_run(
     string $task,
@@ -122,6 +127,7 @@ function rt_session_command_gemini_run(
     $logLines = array_values(array_filter(explode("\n", trim($logRaw)), fn($l) => trim($l) !== ''));
     $recentLog = implode("\n", array_slice($logLines, -15));
 
+    $isStep36 = rt_sc_is_step36_command($cmdText);
     $extraCtx = '';
     if (preg_match('/^b[0-9]{1,8}$/', $task)) {
         $rep = rt_nightly_gh_raw($repoFull, "Memory-Workflow/intake-pool/reports/{$task}.md", $ghFn);
@@ -131,6 +137,16 @@ function rt_session_command_gemini_run(
         $tw = rt_nightly_gh_raw($repoFull, "Memory-Workflow/upgrade-benchmarks/{$task}/three-way-test.json", $ghFn);
         if ($tw !== null) {
             $extraCtx .= "\n\n=== وضعیتِ آزمونِ سه‌گانه (three-way-test.json) ===\n" . mb_substr($tw, 0, 2000);
+        }
+        if ($isStep36) {
+            $pre = rt_nightly_gh_raw($repoFull, "Memory-Workflow/upgrade-benchmarks/{$task}/pre-upgrade-answer.md", $ghFn);
+            if ($pre !== null) {
+                $extraCtx .= "\n\n=== پاسخِ قبل از ارتقا (pre-upgrade-answer.md) ===\n" . mb_substr($pre, 0, 2500);
+            }
+            $post = rt_nightly_gh_raw($repoFull, "Memory-Workflow/upgrade-benchmarks/{$task}/post-upgrade-draft-answer.md", $ghFn);
+            if ($post !== null) {
+                $extraCtx .= "\n\n=== پاسخِ بعد از ارتقا (post-upgrade-draft-answer.md) ===\n" . mb_substr($post, 0, 2500);
+            }
         }
     }
 
@@ -147,11 +163,20 @@ function rt_session_command_gemini_run(
     $authRule = $fromControlApp
         ? "۲) این فرمان مستقیم از نرم‌افزارِ مدیریتِ پروژه (My-Control-Project) با امضای دستگاهِ مالک (`{$device}`) آمده و **خودِ تأییدِ قطعیِ مالک است**. هرگز تأییدِ مجدد نخواه، وضعیت را به خاطرِ گرفتنِ اجازه روی `waiting-user` نگذار و مستقیم اجرا و گزارش کن. (صداقتِ فنی: فقط ادعای کاری را بکن که واقعاً انجام شده؛ اگر بخشی نیاز به اجرای اسکریپتِ محلی یا شِل بیرون از این هاست داشت، بدونِ درخواستِ تأییدِ دوباره، دقیقاً همان خروجیِ آماده را تحویل بده و فقط محدودیتِ ابزاری را یک خط بگو.)\n"
         : "۲) این فرمان امضای دستگاهِ مدیریتِ پروژه را ندارد؛ بنابراین اگر خواستارِ ویرایشِ سندهای ایجنت‌ها (SKILL.md / CLAUDE.md / Sys.registry) بود، هرگز ادعای انجام نکن و inbox_status را \"deferred-to-owner\" و next_status را \"waiting-user\" بگذار.\n";
+    $step36Rule = $isStep36
+        ? "۵) ⛔ قانونِ اجباریِ پایانِ گامِ ۳٫۶ (خواستِ مستقیمِ مالک): در `reply_fa` (که مستقیم در چتِ اپ چاپ می‌شود) حتماً یک گزارشِ خیلی کوتاه و روشن با دقیقاً همین ۳ تیتر بنویس (حداکثر ۵ تا ۶ خط، بدونِ توضیحاتِ اضافه):\n"
+          . "✅ پایانِ گامِ ۳٫۶ — گزارشِ کوتاهِ ارتقا:\n"
+          . "• چه چیزی ارتقا پیدا کرد: <یک جملهٔ خیلی کوتاه و مشخص>\n"
+          . "• قبل از ارتقا: <شرایطِ قبلی و ضعفش در ۱ خط کوتاه>\n"
+          . "• بعد از ارتقا: <بهبودِ واقعی و نتیجهٔ آزمونِ سه‌گانه در ۱ خط کوتاه>\n"
+          . "در فیلدِ `cursor` هم خلاصهٔ فشردهٔ همین سه مورد را (حداکثر ۲۸۰ نویسه) بگذار تا در پیامِ تلگرام هم بیاید.\n"
+        : "";
     $sysPrompt = "تو مجریِ رسمیِ فرمان‌های مستقیمِ سشن (session-command) در هلدینگ روی موتورِ Gemini هستی.\n"
         . "قواعدِ قطعی:\n"
         . "۱) پاسخ را به فارسیِ روشن، کوتاه و محاوره‌ای بنویس (بدونِ حاشیه و بدونِ گزارشِ اداری).\n"
         . $authRule
         . "۳) برای پرسش‌ها، پیگیریِ وضعیت، خلاصه‌سازی، تحلیل یا دستورهای اجرایی، پاسخِ دقیق و کاربردی بده و inbox_status را \"done\" و next_status را \"idle\" (یا در صورتِ اتمامِ کاملِ کار \"done\") بگذار.\n"
+        . $step36Rule
         . "۴) خروجی را **فقط** به‌صورتِ یک شیء JSON معتبر با همین کلیدها بده:\n"
         . '{"reply_fa":"...","inbox_status":"done|deferred-to-owner","next_status":"idle|done|waiting-user","stage":"...","cursor":"...","handoff_note":"..."}';
 
@@ -263,9 +288,10 @@ function rt_session_command_gemini_run(
     $newStage = is_array($parsed) && trim((string) ($parsed['stage'] ?? '')) !== ''
         ? trim((string) $parsed['stage'])
         : (string) ($state['stage'] ?? 'session-command');
+    $cursorMax = $isStep36 ? 300 : 220;
     $newCursor = is_array($parsed) && trim((string) ($parsed['cursor'] ?? '')) !== ''
-        ? mb_substr(trim((string) $parsed['cursor']), 0, 220)
-        : mb_substr($replyFa, 0, 180);
+        ? mb_substr(trim((string) $parsed['cursor']), 0, $cursorMax)
+        : mb_substr($replyFa, 0, $cursorMax);
     if ($needsDocGate) {
         $newCursor = 'در انتظارِ اجرا در سشنِ دارای skill-maker (تحویل در HANDOFF.md ثبت شد)';
     }
