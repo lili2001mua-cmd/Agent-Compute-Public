@@ -52,7 +52,8 @@ function rt_session_command_gemini_run(
     array $sec,
     string $cvar,
     ?callable $ghFn = null,
-    ?callable $gemFn = null
+    ?callable $gemFn = null,
+    ?callable $notifyFn = null
 ): array {
     if (!preg_match('/^(b[0-9]{1,8}|t-[a-z0-9-]{1,40})$/', $task)) {
         return ['state' => 'pack', 'why' => "شناسهٔ کار نامعتبر است ({$task})"];
@@ -100,6 +101,15 @@ function rt_session_command_gemini_run(
         if (trim((string) ($pendingFiles[$i]['data']['text'] ?? '')) === $cmdText) {
             $batch[] = $pendingFiles[$i];
         }
+    }
+
+    // Notify owner immediately that Gemini received the command
+    $preview = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $cmdText)), 0, 120);
+    $ackMsg = "📥 «{$task}» — فرمان توسطِ جمنای دریافت شد و در حالِ اجراست.\n«{$preview}»";
+    if ($notifyFn !== null) {
+        $notifyFn($ackMsg);
+    } elseif ($gemFn === null && function_exists('r_notify')) {
+        r_notify($ackMsg);
     }
 
     // 2) Gather live-session context

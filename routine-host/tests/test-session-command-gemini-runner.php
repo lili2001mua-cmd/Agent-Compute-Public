@@ -106,8 +106,11 @@ $gemOk = function (string $url, array $hdrs, string $body): array {
     ], JSON_UNESCAPED_UNICODE)];
 };
 
-$res1 = rt_session_command_gemini_run('b9491', 'sc-b9491-202612300945', 'acct-gemini-main', $acct, $sec, $tmpVar, make_mock_gh($files1, $committed1), $gemOk);
+$notifs = [];
+$notifyFn = function (string $msg) use (&$notifs): void { $notifs[] = $msg; };
+$res1 = rt_session_command_gemini_run('b9491', 'sc-b9491-202612300945', 'acct-gemini-main', $acct, $sec, $tmpVar, make_mock_gh($files1, $committed1), $gemOk, $notifyFn);
 ok($res1['state'] === 'fired', 'normal session-command succeeds via Gemini');
+ok(count($notifs) === 1 && str_contains($notifs[0], 'دریافت شد') && str_contains($notifs[0], 'b9491'), 'sends immediate receipt notification when Gemini picks up command');
 ok(str_contains($committed1['message'] ?? '', 'Employee-Type: gemini'), 'commit carries Employee-Type: gemini');
 ok(str_contains($committed1['message'] ?? '', 'Via: api'), 'commit carries Via: api');
 $in1 = json_decode($committed1['tree']['Memory-Workflow/live-sessions/b9491/inbox/20261230-060001.json'] ?? '{}', true);
