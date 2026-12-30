@@ -31,6 +31,16 @@ function tg_gh(string $method, string $path): array {
         ];
         return [200, ['content' => base64_encode(json_encode($doc))]];
     }
+    if (str_contains($path, '/b9491/status.json')) {
+        $doc = [
+            'key' => 'b9491',
+            'archive' => [
+                'link' => 'https://t.me/c/3977407606/1808',
+                'forwarded_ids' => [1808, 1808, 1809, 1809],
+            ],
+        ];
+        return [200, ['content' => base64_encode(json_encode($doc))]];
+    }
     return [404, null];
 }
 
@@ -49,12 +59,16 @@ $GLOBALS['fake_api'] = new class($deletedCalls) {
     public function __construct(array &$deletedCalls) {
         $this->messages = new class {
             public function search(...$args): array {
-                return [
-                    'messages' => [
-                        ['id' => 1196, 'message' => "📦 b8860\nCaption", 'grouped_id' => '99991'],
-                        ['id' => 1197, 'message' => "🧾 تحلیلِ کاملِ b8860 تا پیش از نگاشت"],
-                    ],
-                ];
+                $q = $args['q'] ?? '';
+                if ($q === 'b8860') {
+                    return [
+                        'messages' => [
+                            ['id' => 1196, 'message' => "📦 b8860\nCaption", 'grouped_id' => '99991'],
+                            ['id' => 1197, 'message' => "🧾 تحلیلِ کاملِ b8860 تا پیش از نگاشت"],
+                        ],
+                    ];
+                }
+                return ['messages' => []];
             }
             public function deleteMessages(...$args): array { return ['pts_count' => 0]; }
         };
@@ -68,6 +82,8 @@ $GLOBALS['fake_api'] = new class($deletedCalls) {
                     1196 => ['id' => 1196, 'message' => "📦 b8860\nCaption", 'grouped_id' => '99991'],
                     1197 => ['id' => 1197, 'message' => "🧾 تحلیلِ کاملِ b8860 تا پیش از نگاشت"],
                     1198 => ['id' => 1198, 'message' => "📦 b8862\nOther bundle"],
+                    1808 => ['id' => 1808, 'message' => 'https://www.instagram.com/reel/DhXyihKRBY0/'],
+                    1809 => ['id' => 1809, 'message' => ''],
                 ];
                 $out = [];
                 foreach ($ids as $id) {
@@ -104,6 +120,11 @@ ok(($GLOBALS['mp_calls'] ?? 0) === 1, 'uses tg_mp_with exactly once');
 ok(($res['total_deleted'] ?? 0) === 3, 'deletes 3 messages (album + post + analysis doc)');
 ok(($res['deleted_ids']['Routine Trainer 1 & 2'] ?? []) === [1195, 1196, 1197], 'deletes exact IDs [1195, 1196, 1197] and skips 1198');
 ok(count($deletedCalls) === 1 && $deletedCalls[0]['channel'] === -1003977407606, 'only touches archive channel, never source chat');
+
+// 3) Button-delivered schema (b9491: archive.link + archive.forwarded_ids, no b9491 caption in search)
+$res2 = job_step4_purge_channel(['key' => 'b9491'], fn($x) => null, 'admin');
+ok(($res2['total_deleted'] ?? 0) === 2, 'deletes 2 button-delivered messages (1808, 1809) without caption');
+ok(($res2['deleted_ids']['Routine Trainer 1 & 2'] ?? []) === [1808, 1809], 'deletes exact forwarded_ids [1808, 1809]');
 
 // Cleanup
 exec('rm -rf ' . escapeshellarg($tmp));

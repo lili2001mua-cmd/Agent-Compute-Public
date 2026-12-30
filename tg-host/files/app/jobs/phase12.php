@@ -31,9 +31,20 @@ function tg_step4_status_archive_ids(string $key): array {
     if (!is_array($st) || !is_array($st['archive'] ?? null)) return [];
     $arch = $st['archive'];
     $peer = tg_step4_norm_channel_id($arch['chat_id'] ?? null);
-    if ($peer === null) return [];
     $ids = [];
+    // Support button-delivered schema: archive.link ("https://t.me/c/<cid>/<mid>") + archive.forwarded_ids
+    $link = (string) ($arch['link'] ?? '');
+    if ($link !== '' && preg_match('#/c/([0-9]{5,20})/([0-9]{1,12})#', $link, $m)) {
+        if ($peer === null) $peer = tg_step4_norm_channel_id($m[1]);
+        $lmid = (int) $m[2];
+        if ($lmid > 0) $ids[$lmid] = true;
+    }
+    if ($peer === null) return [];
     foreach ((array) ($arch['message_ids'] ?? []) as $mid) {
+        $mi = (int) $mid;
+        if ($mi > 0) $ids[$mi] = true;
+    }
+    foreach ((array) ($arch['forwarded_ids'] ?? []) as $mid) {
         $mi = (int) $mid;
         if ($mi > 0) $ids[$mi] = true;
     }
