@@ -184,6 +184,17 @@ ok($res36['state'] === 'fired', 'Step 3.6 command runs cleanly');
 ok(str_contains($capturedBody36, 'چه چیزی ارتقا پیدا کرد') && str_contains($capturedBody36, 'قبل از ارتقا') && str_contains($capturedBody36, 'بعد از ارتقا'), 'Step 3.6 prompt enforces 3-part before/after summary');
 ok(str_contains($capturedBody36, 'قبل از ارتقا: فقط کرومیوم') && str_contains($capturedBody36, 'بعد از ارتقا: Obscura کم‌رم'), 'Step 3.6 loads pre-upgrade and post-upgrade answers into context');
 
+// 7) HTTP 503 high-demand automatic fallback to gemini-4-hydrogen
+$urls503 = [];
+$gem503ThenOk = function (string $url, array $hdrs, string $body) use (&$urls503, $gemOk): array {
+    $urls503[] = $url;
+    if (count($urls503) === 1) return [503, '{"error":{"code":503,"message":"high demand"}}'];
+    return $gemOk($url, $hdrs, $body);
+};
+$committed503 = [];
+$res503 = rt_session_command_gemini_run('b9491', 'sc-b9491-202612301410', 'acct-gemini-main', $acct, $sec, $tmpVar, make_mock_gh($files1, $committed503), $gem503ThenOk);
+ok($res503['state'] === 'fired' && count($urls503) === 2 && str_contains($urls503[1], 'gemini-4-hydrogen'), '503 high-demand falls back automatically to gemini-4-hydrogen');
+
 @unlink($tmpVar . '/ai-token-usage.jsonl');
 @rmdir($tmpVar);
 
