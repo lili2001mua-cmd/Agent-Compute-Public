@@ -37,6 +37,22 @@ function rt_step4_is_idea_package(?string $ideasMd, string $key): bool {
     return preg_match('/\b' . preg_quote($key, '/') . '\b/', $ideasMd) === 1;
 }
 
+/** Self-contained HTTP POST helper for Step 4 runner. */
+function rt_step4_http_post(string $url, array $hdrs, string $body, int $timeout = 45): array {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => $timeout,
+        CURLOPT_POST => true,
+        CURLOPT_HTTPHEADER => $hdrs,
+        CURLOPT_POSTFIELDS => $body,
+    ]);
+    $resp = curl_exec($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    return [$code, is_string($resp) ? $resp : ''];
+}
+
 /**
  * Run Step-4 Phase A (audit + feedback + deterministic staged close request) for bundle $key.
  * When $helperCfg is null, Gemini is NOT called and Codex runs solo.
@@ -61,13 +77,13 @@ function rt_step4_openai_gemini_run(
         return ['state' => 'pack', 'why' => "کلیدِ OpenAI API برای {$alias} در گاوصندوقِ هاست نیست"];
     }
     $ghToken = $ghFn === null ? rt_nightly_gh_token() : 'mock-token';
-    if ($ghToken === null) {
+    if ($ghToken === '' || $ghToken === null) {
         return ['state' => 'pack', 'why' => 'توکنِ نوشتنِ گیت‌هاب روی هاست در دسترس نیست'];
     }
-    $gh = $ghFn ?? fn(string $m, string $p, $b = null, string $a = 'application/vnd.github+json') => rt_nightly_gh_api($ghToken, $m, $p, $b, $a);
-    $repo = R_PRIVATE_REPO;
+    $gh = $ghFn ?? fn(string $m, string $p, $b = null, string $a = 'application/vnd.github+json') => rt_nightly_gh($m, $p, $b, $a);
+    $repo = defined('R_PRIVATE_REPO') ? (string) R_PRIVATE_REPO : 'lili2001mua-cmd/Agent-Project-Backup';
     $readRaw = function (string $path) use ($gh, $repo): ?string {
-        [$c, $b] = $gh('GET', "/repos/{$repo}/contents/{$path}?ref=main", null, 'application/vnd.github.raw+json');
+        [$c, $b] = $gh('GET', "/repos/{$repo}/contents/{$path}?ref=main", null, 'application/vnd.github.raw');
         return ($c === 200 && is_string($b)) ? $b : null;
     };
 
@@ -97,15 +113,15 @@ function rt_step4_openai_gemini_run(
             . "=== status.json ===\n" . mb_substr($statusRaw, 0, 2500);
         $gemBody = (string) json_encode([
             'contents' => [['role' => 'user', 'parts' => [['text' => $gemPrompt]]]],
-            'generationConfig' => ['temperature' => 0.15, 'maxOutputTokens' => 1400],
+            'generationConfig' => ['maxOutputTokens' => 2048],
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $gemHdrs = ['Content-Type: application/json', 'x-goog-api-key: ' . $gemToken, 'User-Agent: routine-hohedoc'];
-        [$gc, $gb] = $geminiHttpFn !== null ? $geminiHttpFn($gemUrl, $gemHdrs, $gemBody) : rt_step3_http_post($gemUrl, $gemHdrs, $gemBody, 45);
+        [$gc, $gb] = $geminiHttpFn !== null ? $geminiHttpFn($gemUrl, $gemHdrs, $gemBody) : rt_step4_http_post($gemUrl, $gemHdrs, $gemBody, 40);
         if ((int) $gc >= 200 && (int) $gc < 300 && is_string($gb)) {
             $gj = json_decode($gb, true);
             $parts = $gj['candidates'][0]['content']['parts'] ?? [];
             foreach ($parts as $pt) {
-                if (is_array($pt) && isset($pt['text'])) $geminiNotes .= $pt['text'] . "\n";
+                if (is_array($pt) && empty($pt['thought']) && isset($pt['text'])) $geminiNotes .= $pt['text'] . "\n";
             }
             $geminiNotes = trim($geminiNotes);
             if ($geminiNotes !== '') {
@@ -143,7 +159,7 @@ function rt_step4_openai_gemini_run(
         'text' => ['format' => ['type' => 'json_object']],
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $oaiHdrs = ['Content-Type: application/json', 'Authorization: Bearer ' . $oaiToken, 'User-Agent: routine-hohedoc'];
-    [$oc, $ob] = $openaiHttpFn !== null ? $openaiHttpFn($oaiUrl, $oaiHdrs, $oaiBody) : rt_nightly_http_post($oaiUrl, $oaiHdrs, $oaiBody, 75);
+    [$oc, $ob] = $openaiHttpFn !== null ? $openaiHttpFn($oaiUrl, $oaiHdrs, $oaiBody) : rt_step4_http_post($oaiUrl, $oaiHdrs, $oaiBody, 45);
     $oc = (int) $oc;
     $usedGeminiFallback = false;
     $finalModel = $oaiModel;
@@ -157,23 +173,22 @@ function rt_step4_openai_gemini_run(
             'systemInstruction' => ['parts' => [['text' => $oaiInstructions]]],
             'contents' => [['role' => 'user', 'parts' => [['text' => $oaiInput]]]],
             'generationConfig' => [
-                'temperature' => 0.15,
-                'maxOutputTokens' => 3000,
+                'maxOutputTokens' => 4096,
                 'responseMimeType' => 'application/json',
             ],
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $gemMgrHdrs = ['Content-Type: application/json', 'x-goog-api-key: ' . $gemToken, 'User-Agent: routine-hohedoc-step4-fallback'];
-        [$gmc, $gmb] = $geminiHttpFn !== null ? $geminiHttpFn($gemMgrUrl, $gemMgrHdrs, $gemMgrBody) : rt_step3_http_post($gemMgrUrl, $gemMgrHdrs, $gemMgrBody, 75);
+        [$gmc, $gmb] = $geminiHttpFn !== null ? $geminiHttpFn($gemMgrUrl, $gemMgrHdrs, $gemMgrBody) : rt_step4_http_post($gemMgrUrl, $gemMgrHdrs, $gemMgrBody, 45);
         if ((int) $gmc === 503 && strtolower($gemModel) !== 'gemini-4-hydrogen') {
             $gemModel = 'gemini-4-hydrogen';
             $gemMgrUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$gemModel}:generateContent";
-            [$gmc, $gmb] = $geminiHttpFn !== null ? $geminiHttpFn($gemMgrUrl, $gemMgrHdrs, $gemMgrBody) : rt_step3_http_post($gemMgrUrl, $gemMgrHdrs, $gemMgrBody, 75);
+            [$gmc, $gmb] = $geminiHttpFn !== null ? $geminiHttpFn($gemMgrUrl, $gemMgrHdrs, $gemMgrBody) : rt_step4_http_post($gemMgrUrl, $gemMgrHdrs, $gemMgrBody, 45);
         }
         if ((int) $gmc >= 200 && (int) $gmc < 300 && is_string($gmb)) {
             $gmj = json_decode($gmb, true);
             $gmText = '';
             foreach (($gmj['candidates'][0]['content']['parts'] ?? []) as $pt) {
-                if (is_array($pt) && isset($pt['text'])) $gmText .= (string) $pt['text'];
+                if (is_array($pt) && empty($pt['thought']) && isset($pt['text'])) $gmText .= (string) $pt['text'];
             }
             $gmParsed = json_decode(trim($gmText), true);
             if (is_array($gmParsed) && trim((string) ($gmParsed['effectiveness_report_md'] ?? '')) !== '') {

@@ -154,6 +154,12 @@ function r_session_command_fire_one(string $file, string $task): bool {
     $q = json_decode((string) @file_get_contents($file), true) ?: [];
     if ((int) ($q['next_try_at'] ?? 0) > time()) { return true; }
     $attempts = (int) ($q['attempts'] ?? 0);
+    if ($attempts >= 3) { @unlink($file); return true; }
+    // Crash-proof pre-lock: bump attempts and cool down 90s BEFORE firing so a fatal error or timeout can never spam every 10s
+    $q['attempts'] = $attempts + 1;
+    $q['next_try_at'] = time() + 90;
+    @file_put_contents($file . '.tmp', json_encode($q, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+    @rename($file . '.tmp', $file);
     if (!r_armed() || !r_country_ok()) { @unlink($file); sc_state($base + ['state' => 'failed', 'error' => !r_armed() ? 'firing is not armed' : 'host country not confirmed']); return false; }
     $jobs = r_jobs()['jobs'] ?? [];
     $job = null; foreach ($jobs as $j) if (($j['id'] ?? '') === 'session-command') $job = $j;
@@ -176,33 +182,47 @@ function r_session_command_fire_one(string $file, string $task): bool {
                 }
             }
         }
-        if ($isStep38) {
-            $step38Payload = [
-                'task' => $task,
-                'key' => $task,
-                'runbook' => $runbook,
-                'instruction' => "گامِ ۳٫۸ (آزمونِ مسیریابیِ آینده و حضورِ فعالِ discipline-monitor) را برای بستهٔ {$task} اجرا کن و step38-routing-test.json را بساز.",
-            ];
-            $aiRes = rt_ai_fire_process('trainer.step38_routing', 'step38-routing', $runId, $step38Payload);
-            if ($aiRes === null) {
-                $aiRes = rt_ai_fire_process('trainer.step3_mapping', 'step38-routing', $runId, $step38Payload);
+        try {
+            if ($isStep38) {
+                $step38Payload = [
+                    'task' => $task,
+                    'key' => $task,
+                    'runbook' => $runbook,
+                    'instruction' => "گامِ ۳٫۸ (آزمونِ مسیریابیِ آینده و حضورِ فعالِ discipline-monitor) را برای بستهٔ {$task} اجرا کن و step38-routing-test.json را بساز.",
+                ];
+                $aiRes = rt_ai_fire_process('trainer.step38_routing', 'step38-routing', $runId, $step38Payload);
+                if ($aiRes === null) {
+                    $aiRes = rt_ai_fire_process('trainer.step3_mapping', 'step38-routing', $runId, $step38Payload);
+                }
+            } elseif ($isStep4) {
+                if (empty($q['acked']) && function_exists('r_notify')) {
+                    $q['acked'] = true;
+                    @file_put_contents($file . '.tmp', json_encode($q, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+                    @rename($file . '.tmp', $file);
+                    r_notify("📥 «{$task}» — فرمانِ گامِ ۴ (پاک‌کردن و بستن) دریافت شد و در حالِ اجرای فازِ الف (ممیزی و بازخورد) است.");
+                }
+                $aiRes = rt_ai_fire_process('trainer.step4', 'step4-audit', $runId, [
+                    'task' => $task,
+                    'key' => $task,
+                    'runbook' => $runbook,
+                    'instruction' => "گامِ ۴ (فازِ الفِ ممیزی، برداشتِ بازخورد و آماده‌سازیِ بستن) را برای بستهٔ {$task} اجرا کن.",
+                ]);
+            } else {
+                $aiRes = rt_ai_fire_process('routine.session-command', 'session-command', $runId, [
+                    'task' => $task,
+                    'runbook' => $runbook,
+                    'instruction' => "مخزن Agent-Project-Backup را از main تازه کن و رانبوک {$runbook} را برای کار {$task} اجرا کن.",
+                ]);
             }
-        } elseif ($isStep4) {
+        } catch (Throwable $e) {
+            @unlink($file);
+            $errMsg = substr($e->getMessage(), 0, 180);
+            sc_state($base + ['state' => 'failed', 'error' => $errMsg]);
+            r_log("session-command-fire {$runId} exception: {$errMsg}");
             if (function_exists('r_notify')) {
-                r_notify("📥 «{$task}» — فرمانِ گامِ ۴ (پاک‌کردن و بستن) دریافت شد و در حالِ اجرای فازِ الف (ممیزی و بازخورد) است.");
+                r_notify("⚠️ «{$task}» — خطای داخلیِ سرور هنگامِ اجرای فرمان: {$errMsg}");
             }
-            $aiRes = rt_ai_fire_process('trainer.step4', 'step4-audit', $runId, [
-                'task' => $task,
-                'key' => $task,
-                'runbook' => $runbook,
-                'instruction' => "گامِ ۴ (فازِ الفِ ممیزی، برداشتِ بازخورد و آماده‌سازیِ بستن) را برای بستهٔ {$task} اجرا کن.",
-            ]);
-        } else {
-            $aiRes = rt_ai_fire_process('routine.session-command', 'session-command', $runId, [
-                'task' => $task,
-                'runbook' => $runbook,
-                'instruction' => "مخزن Agent-Project-Backup را از main تازه کن و رانبوک {$runbook} را برای کار {$task} اجرا کن.",
-            ]);
+            return false;
         }
         if ($aiRes !== null) {
             if (($aiRes['state'] ?? '') === 'fired') {
