@@ -477,13 +477,13 @@ function tg_sync_trainer_menu(array $newRow, array $tax): array {
     $missing = array_values(array_filter($order, fn($k) => !isset($old[$k])));
 
     $botCallSafe = function (string $method, array $params): array {
-        for ($try = 0; $try < 5; $try++) {
+        for ($try = 0; $try < 8; $try++) {
             $r = tg_phase13_bot_call($method, $params);
             if (!empty($r['ok'])) return $r;
             $desc = (string) ($r['description'] ?? '');
             if (stripos($desc, 'message is not modified') !== false) return ['ok' => true, 'not_modified' => true];
             $wait = (int) ($r['parameters']['retry_after'] ?? 0);
-            if ($wait > 0 && $wait <= 35) { sleep($wait + 1); continue; }
+            if ($wait > 0 && $wait <= 90) { sleep($wait + 1); continue; }
             return $r;
         }
         return ['ok' => false, 'description' => 'retry exhausted'];
@@ -492,6 +492,10 @@ function tg_sync_trainer_menu(array $newRow, array $tax): array {
     while (count($mids) < count($order)) {
         $r = $botCallSafe('sendMessage', ['chat_id' => $chatId, 'text' => '…', 'disable_notification' => true]);
         if (empty($r['ok']) || empty($r['result']['message_id'])) {
+            if (count($mids) > count((array) ($menuState['messages'] ?? []))) {
+                $partial = ['chat_id' => $chatId, 'messages' => $old, 'pinned' => $menuState['pinned'] ?? null, 'hashes' => $hashes];
+                tg_repo_put(TG_MENU_STATE_PATH, json_encode($partial, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n", 'tg-host: save partial menu ids [skip ci]', 'main');
+            }
             return ['ok' => false, 'error' => 'sendMessage failed: ' . (string) ($r['description'] ?? 'unknown')];
         }
         $mid = (int) $r['result']['message_id'];
