@@ -1,11 +1,11 @@
 {
-  "version": "20261231032155",
+  "version": "20261231043343",
   "files": {
     "app/ai-dispatch.php": "cce1cd2e62109e092d2dd7a9916e618b2138bf89c33d9586bea4c1434bb4aa8b",
     "app/aron-build-fire.php": "08ca8da36d78c346d727c88fe80437a8eed01b1c1730f00b734dec7d517c3abb",
     "app/dispatch.flag": "dc083dbe056a217097b6d6aba9e34f057b5f728b2fa63d0099a5e3c3f297cb5a",
     "app/dispatch.php": "39a68e2375819d371317767fa3537cb4da6d0286bd17bf2b0e46a8beb8ac6e03",
-    "app/jobs.json": "8925f2b474fbf58299e7d1612eb7c7c346975a8c239f773d0486ff18a38ba70c",
+    "app/jobs.json": "86e7e690f1ead69e0302db44228faefdae36abee5ec2412981b26e6d18811afd",
     "app/lib.php": "5c222b92f83b5cf9114da9efb69fe2e9d289f71ce67fd3f5779121c00128904c",
     "app/nightly_openai_runner.php": "fbcd097f2eed08fb21596346507af951c3e8213e488a9f43269b4e15247dea13",
     "app/session-command-fire.php": "81203fe0cf5c4deca4a4f8813e2629c3fb12da4fdb22996f7264c8c9f2f13b01",
