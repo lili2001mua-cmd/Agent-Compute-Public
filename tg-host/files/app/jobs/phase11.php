@@ -213,6 +213,94 @@ function tg_button_intake_tick(): void {
             ['id' => $id, 'job' => 'step4_purge_channel', 'args' => ['key' => $key], 'role' => 'internal', 'attempt' => 0, 'not_before' => 0]);
         tg_log('chain', 'enqueued step4_purge_channel ' . $key);
     }
+
+    // 5) Repo-native Step-4 Telegram purge queue (Memory-Workflow/close-package/pending-tg-purge.json on main)
+    // Allows ChatGPT / Codex / Claude / Grok / any AI employee without TG_HOST_ADMIN_KEY to trigger Step-4 purge safely.
+    tg_pending_purge_repo_tick();
+}
+
+/**
+ * Watch Memory-Workflow/close-package/pending-tg-purge.json on Agent-Project-Backup@main (throttled every 90s).
+ * Safety gate: only enqueues step4_purge_channel (role=internal) if status.json on main has status === "بسته‌شده".
+ * Injectable $ghFn / $putFn / $enqueueFn / $bypassThrottle allow pure unit testing.
+ */
+function tg_pending_purge_repo_tick(
+    ?callable $ghFn = null,
+    ?callable $putFn = null,
+    ?callable $enqueueFn = null,
+    bool $bypassThrottle = false
+): array {
+    $summary = ['checked' => false, 'enqueued' => [], 'skipped_unclosed' => []];
+    if (!$bypassThrottle) {
+        if (PHP_SAPI !== 'cli') return $summary;
+        $stamp = tg_var('pending-tg-purge-last.txt');
+        $last = (int) @file_get_contents($stamp);
+        if (time() - $last < 90) return $summary;
+        @file_put_contents($stamp, (string) time(), LOCK_EX);
+    }
+    $gh = $ghFn ?? 'tg_gh';
+    $put = $putFn ?? 'tg_repo_put';
+    $queuePath = 'Memory-Workflow/close-package/pending-tg-purge.json';
+    [$c, $doc] = $gh('GET', '/repos/' . TG_REPO . '/contents/' . $queuePath . '?ref=main');
+    if ($c !== 200 || !is_array($doc) || empty($doc['content'])) return $summary;
+    $data = json_decode((string) base64_decode((string) $doc['content']), true);
+    if (!is_array($data)) return $summary;
+    $pending = is_array($data['pending'] ?? null) ? $data['pending'] : [];
+    $processed = is_array($data['processed'] ?? null) ? $data['processed'] : [];
+    $summary['checked'] = true;
+    if (!$pending) return $summary;
+
+    $now = time();
+    $keep = [];
+    $changed = false;
+    foreach ($pending as $item) {
+        if (!is_array($item)) { $changed = true; continue; }
+        $key = trim((string) ($item['key'] ?? ''));
+        if (!preg_match('/^b[0-9]{1,8}$/', $key)) { $changed = true; continue; }
+
+        // Safety gate: verify bundle is closed on main before purging Telegram messages
+        [$sc, $sdoc] = $gh('GET', '/repos/' . TG_REPO . '/contents/Memory-Workflow/intake-pool/state/telegram/' . rawurlencode($key) . '/status.json?ref=main');
+        $st = ($sc === 200 && is_array($sdoc) && !empty($sdoc['content']))
+            ? json_decode((string) base64_decode((string) $sdoc['content']), true)
+            : null;
+        if (!is_array($st) || trim((string) ($st['status'] ?? '')) !== 'بسته‌شده') {
+            $keep[] = $item;
+            $summary['skipped_unclosed'][] = $key;
+            continue;
+        }
+
+        if ($enqueueFn !== null) {
+            $jid = (string) $enqueueFn($key);
+        } else {
+            if (count(glob(tg_var('queue') . '/*.json') ?: []) >= TG_QUEUE_CAP) {
+                $keep[] = $item;
+                continue;
+            }
+            $jid = tg_id();
+            tg_status($jid, ['id' => $jid, 'job' => 'step4_purge_channel', 'state' => 'queued', 'created_at' => $now, 'role' => 'internal']);
+            tg_write_json(tg_dir(tg_var('queue')) . '/' . $now . '-step4_purge_channel-' . $jid . '.json',
+                ['id' => $jid, 'job' => 'step4_purge_channel', 'args' => ['key' => $key], 'role' => 'internal', 'attempt' => 0, 'not_before' => 0]);
+            tg_log('chain', 'enqueued step4_purge_channel (repo-queue) ' . $key);
+        }
+        $processed[] = [
+            'key' => $key,
+            'added_utc' => (string) ($item['added_utc'] ?? ''),
+            'requested_by' => (string) ($item['requested_by'] ?? ''),
+            'enqueued_utc' => gmdate('Y-m-d\TH:i:s\Z', $now),
+            'job_id' => $jid,
+            'status' => 'enqueued',
+        ];
+        $summary['enqueued'][] = $key;
+        $changed = true;
+    }
+
+    if ($changed) {
+        if (count($processed) > 50) $processed = array_slice($processed, -50);
+        $newDoc = json_encode(['pending' => array_values($keep), 'processed' => array_values($processed)],
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+        $put($queuePath, $newDoc, 'tg-host: enqueue pending-tg-purge (' . implode(',', $summary['enqueued'] ?: ['cleanup']) . ') [skip ci]', 'main');
+    }
+    return $summary;
 }
 
 /** Internal job: pull latest unpulled bundle (or specific key) from Telegram → Drive and hand off to control-host. */
