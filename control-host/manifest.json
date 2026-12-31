@@ -1,5 +1,5 @@
 {
-  "version": "20261231034053",
+  "version": "20261231042046",
   "files": {
     "app/ai-routing.php": "b91cca41d90039919a228624094d4f29642dc91a59518dee89a09b6b15b62942",
     "app/ai-vault.php": "1007ae7e6f0379e3f8ff2e9885425536fa0d7b7687f85a401657a295511ae3c2",
@@ -24,7 +24,7 @@
     "app/toggle.php": "dfcdb8a12a8a67041a22b9ab4f6da08a145adf6e40ce5f9f04e57441b4cf9983",
     "app/vault-sync.php": "6530b9d715891d5dc0bed118dac03ec49c16379d8559334bd5e26211245af95d",
     "public_html/.user.ini": "4c07d6086e6328825f4fc9eef918f111c4c2f8acb8cad19644002cb23f340cf8",
-    "public_html/api.php": "1c249e32c6d26c81b83331511f155ae330374b17583fb85c2f752caa2f50c953",
+    "public_html/api.php": "e7f70f344a84ca3de1db5e37447525a808fe062b7b8eae76ca2d38b67a5b33ef",
     "public_html/index.php": "4fa8f7581553f6668fd73ae1a0f6baa8c208ad0ba03dc9ec6c230653649cfc85",
     "public_html/runner.php": "9bc0027c6ee564de305bfcd8b7908bc5cc3000a664072af19c5261dc7643c1b2",
     "public_html/status.php": "d84273b4bc592ef993f236b4e3a7e269efe35cc3d01fc671fd09c804ea4b4c37"

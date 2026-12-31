@@ -510,7 +510,7 @@ if ($op === 'stage-prompt') {
     $titleHint = trim((string) ($in['title'] ?? ''));
     if (!preg_match('/^b[0-9]{1,8}$/', $task)) out(400, ['ok' => false, 'error' => 'bad task']);
     if (!isset(CTL_PROMPT_STAGES[$stage])) out(400, ['ok' => false, 'error' => 'bad stage']);
-    $stRaw = gh_raw("Memory-Workflow/intake-pool/state/telegram/{$task}/status.json");
+    $stRaw = gh_file("Memory-Workflow/intake-pool/state/telegram/{$task}/status.json");
     $stObj = is_string($stRaw) ? (json_decode($stRaw, true) ?: []) : [];
     out(200, ctl_build_stage_prompt($task, $stage, is_array($stObj) ? $stObj : [], $titleHint));
 }
