@@ -501,8 +501,22 @@ if ($op === 'session-command') {
     out(200, ['ok' => true, 'task' => $task, 'path' => $path, 'commit' => $sha, 'fire' => $pending ? 'pending' : 'queued']);
 }
 
+if ($op === 'stage-prompt') {
+    // معماریِ پرامپت‌محور (اپ v128): تولیدِ پرامپتِ دقیق و آدرس‌دار برای هر پلهٔ هوش‌محور جهت کپی در کلیپ‌بورد
+    require_once __DIR__ . '/../app/prompts.php';
+    $in = json_decode($body, true) ?: [];
+    $task = trim((string) ($in['task'] ?? ($_GET['task'] ?? '')));
+    $stage = trim((string) ($in['stage'] ?? ($_GET['stage'] ?? '')));
+    $titleHint = trim((string) ($in['title'] ?? ''));
+    if (!preg_match('/^b[0-9]{1,8}$/', $task)) out(400, ['ok' => false, 'error' => 'bad task']);
+    if (!isset(CTL_PROMPT_STAGES[$stage])) out(400, ['ok' => false, 'error' => 'bad stage']);
+    $stRaw = gh_raw("Memory-Workflow/intake-pool/state/telegram/{$task}/status.json");
+    $stObj = is_string($stRaw) ? (json_decode($stRaw, true) ?: []) : [];
+    out(200, ctl_build_stage_prompt($task, $stage, is_array($stObj) ? $stObj : [], $titleHint));
+}
+
 if ($op === 'session-chat') {
-    // گفتگوی زندهٔ بسته (اپ v122): خواندنِ پیام‌های کاربر (inbox/) + پاسخ‌های هوشِ مصنوعی (log.jsonl + state.json) + نتیجهٔ تستِ سه‌مرحله‌ای
+    // دفترِ بررسی و گفتگوی زندهٔ بسته (اپ v122/v128): خواندنِ رویدادهای ساختارمندِ log.jsonl + state.json + inbox/ + نتیجهٔ تستِ سه‌مرحله‌ای و ۳٫۸
     require_once __DIR__ . '/../app/board.php';
     $in = json_decode($body, true) ?: [];
     $task = trim((string) ($in['task'] ?? ($_GET['task'] ?? '')));
@@ -559,11 +573,11 @@ if ($op === 'session-chat') {
         curl_multi_close($mh);
     }
 
-    // 2) AI replies / checkpoints from log.jsonl (up to last 30 lines; skip raw command echo lines)
+    // 2) Structured Review Ledger events & AI replies from log.jsonl (up to last 40 lines; skip raw command echo lines)
     $logRaw = gh_raw($base . '/log.jsonl');
     if (is_string($logRaw) && trim($logRaw) !== '') {
         $lines = array_values(array_filter(array_map('trim', explode("\n", $logRaw)), fn($x) => $x !== ''));
-        foreach (array_slice($lines, -30) as $ln) {
+        foreach (array_slice($lines, -40) as $ln) {
             $j = json_decode($ln, true);
             if (!is_array($j)) continue;
             $kind = (string) ($j['kind'] ?? 'note');
@@ -571,12 +585,19 @@ if ($op === 'session-chat') {
             $txt = trim((string) ($j['msg'] ?? $j['text'] ?? $j['note'] ?? $j['cursor'] ?? ''));
             if ($txt === '') continue;
             $at = isset($j['at']) && is_numeric($j['at']) ? (int) $j['at'] : (strtotime((string) ($j['at'] ?? $j['ts'] ?? $j['utc'] ?? '')) ?: 0);
-            $msgs[] = [
+            $row = [
                 'role' => 'ai',
                 'text' => $txt,
                 'at' => $at,
                 'kind' => $kind,
             ];
+            foreach (['event', 'step', 'step_title', 'title', 'actor'] as $fk) {
+                if (!empty($j[$fk]) && is_string($j[$fk])) $row[$fk] = $j[$fk];
+            }
+            if (!empty($j['artifacts']) && is_array($j['artifacts'])) {
+                $row['artifacts'] = array_values(array_filter($j['artifacts'], 'is_string'));
+            }
+            $msgs[] = $row;
         }
     }
 
