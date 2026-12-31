@@ -480,6 +480,14 @@ function board_build(): array {
     };
     $s3runs = board_step3_runs();
     $s38map = board_step38_tests();
+    $rlStates = board_ledger_states();
+    // Ensure bundles with a completed analyze/step36/step38/step4 in Review Ledger also appear on the board
+    foreach ($rlStates as $rk => $rsDoc) {
+        if (!isset($by[$rk]) && preg_match('/^b[0-9]{1,8}$/', (string) $rk)
+            && (($rsDoc['last_event'] ?? '') === 'done' || ($rsDoc['status'] ?? '') === 'done')) {
+            $by[$rk] = [];
+        }
+    }
     $out = [];
     foreach ($by as $k => $es) {
         $ent = count(array_filter($es, fn($e) => !empty($e['entered_repo'])));
@@ -492,13 +500,18 @@ function board_build(): array {
         $ps = $pool[$k]['status'] ?? null;
         $outpool = $ps === null && !isset($closed[$k]) && !isset($docsClosed[$k]);
         $allpass = $pr && count(array_filter($pr, fn($x) => $x === 'pass')) === count($pr);
-        $isclosed = isset($closed[$k]) || $ps === 'بسته‌شده' || isset($docsClosed[$k]) || ($outpool && $allpass);
+        $rl = $rlStates[$k] ?? null;
+        $rlDoneStep = (is_array($rl) && (($rl['last_event'] ?? '') === 'done' || ($rl['status'] ?? '') === 'done'))
+            ? (string) ($rl['last_step'] ?? '') : '';
+        $isclosed = isset($closed[$k]) || $ps === 'بسته‌شده' || isset($docsClosed[$k]) || ($outpool && $allpass) || $rlDoneStep === 'step4';
         $s38 = $s38map[$k] ?? null;
-        $s38pass = is_array($s38) && !empty($s38['passed']);
+        $s38pass = (is_array($s38) && !empty($s38['passed'])) || $rlDoneStep === 'step38';
+        $s36done = !empty($pr) || $rlDoneStep === 'step36';
+        $upDone = $ent > 0 || $hi > 0 || $rlDoneStep === 'apply_mapping';
         $flags = [];
         if ($isclosed) {
             $step = '4';
-            $sub = (isset($closed[$k]) || $ps === 'بسته‌شده') ? 'بسته شد' : (isset($docsClosed[$k]) ? 'بسته شد (پیش از دفترِ اجراها)'
+            $sub = (isset($closed[$k]) || $ps === 'بسته‌شده' || $rlDoneStep === 'step4') ? 'بسته شد' : (isset($docsClosed[$k]) ? 'بسته شد (پیش از دفترِ اجراها)'
                  : (preg_match('/^(b\d+|1[\w-]{20,})/', $k) ? 'پاک‌شده از استخر بی اجرای بستن؛ آزمون‌ها قبول' : 'بیرون از استخر؛ آزمون‌ها قبول'));
             if (!isset($fb[$k]) && !$outpool) $flags[] = 'بی برداشتِ بازخوردِ گامِ ۳ بسته شد';
             if ($hi > 0 && $ent === 0) $flags[] = 'ردیفِ نمرهٔ ۶ به بالا وارد مخزن نشد';
@@ -506,11 +519,13 @@ function board_build(): array {
             $step = '3.8';
             $ver = (string) ($s38['verdict'] ?? 'locked');
             $sub = ($s38['count'] ?? 3) . ' سناریو سبز · قفل: ' . $ver;
-        } elseif ($pr) {
+        } elseif ($s36done) {
             $step = '3.6';
-            $sub = count($pr) . ' کاوشگر · ' . ($allpass ? 'آزمون پاس' : (in_array('fail', $pr, true) ? 'آزمون رد' : 'آزمون نشده'));
-        } elseif ($ent > 0 || $hi > 0) {
-            $step = 'up'; $sub = $ent > 0 ? 'ارتقا نوشته شد' : 'ارتقا در انتظار';
+            $sub = $pr
+                ? (count($pr) . ' کاوشگر · ' . ($allpass ? 'آزمون پاس' : (in_array('fail', $pr, true) ? 'آزمون رد' : 'آزمون نشده')))
+                : 'آزمونِ سه‌گانه انجام شد (دفترِ بررسی)';
+        } elseif ($upDone) {
+            $step = 'up'; $sub = ($ent > 0 || $rlDoneStep === 'apply_mapping') ? 'ارتقا نوشته شد' : 'ارتقا در انتظار';
         } else {
             $step = '3'; $sub = 'بی ردیفِ ارزش‌دار';
         }
@@ -734,6 +749,50 @@ function board_step38_tests(): array {
     }
     board_write('step38-tests.json', $next);
     return $out;
+}
+
+/** key => decoded Memory-Workflow/live-sessions/<key>/state.json, cached by blob sha (1 tree call per tick). */
+function board_ledger_states(): array {
+    $cache = board_read('ledger-states.json', []);
+    [$c, $dir] = gh('GET', '/repos/' . CTL_REPO . '/contents/Memory-Workflow?ref=' . CTL_BRANCH);
+    $tsha = null;
+    if ($c === 200 && is_array($dir)) {
+        foreach ($dir as $e) {
+            if (($e['name'] ?? '') === 'live-sessions') { $tsha = (string) ($e['sha'] ?? ''); break; }
+        }
+    }
+    if (!$tsha) return $cache;
+    [$ct, $tree] = gh('GET', '/repos/' . CTL_REPO . '/git/trees/' . $tsha . '?recursive=1');
+    if ($ct !== 200 || !is_array($tree['tree'] ?? null)) return $cache;
+    $next = [];
+    foreach ($tree['tree'] as $e) {
+        if (($e['type'] ?? '') !== 'blob') continue;
+        $p = (string) ($e['path'] ?? '');
+        if (!preg_match('#^(b[0-9]{1,8})/state\.json$#', $p, $m)) continue;
+        $k = $m[1];
+        $sha = (string) ($e['sha'] ?? '');
+        if ($sha !== '' && ($cache[$k]['_sha'] ?? '') === $sha) {
+            $next[$k] = $cache[$k];
+            continue;
+        }
+        [$cb, $blob] = gh('GET', '/repos/' . CTL_REPO . '/git/blobs/' . $sha);
+        if ($cb !== 200 || empty($blob['content'])) {
+            if (isset($cache[$k])) $next[$k] = $cache[$k];
+            continue;
+        }
+        $doc = json_decode((string) base64_decode((string) $blob['content']), true);
+        if (!is_array($doc)) continue;
+        $next[$k] = [
+            '_sha' => $sha,
+            'status' => (string) ($doc['status'] ?? ''),
+            'stage' => (string) ($doc['stage'] ?? ''),
+            'last_step' => (string) ($doc['last_step'] ?? ''),
+            'last_event' => (string) ($doc['last_event'] ?? ''),
+            'updated_utc' => (string) ($doc['updated_utc'] ?? ''),
+        ];
+    }
+    board_write('ledger-states.json', $next);
+    return $next;
 }
 
 /** key => status of the latest routine-host run of step 3 (Memory-Workflow/routine-host/runs/step3-<key>-<ts>.*.json),

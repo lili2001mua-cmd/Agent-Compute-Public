@@ -105,7 +105,13 @@ if ($op === 'holding_apps' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         'updated_utc' => $c['updated_utc'] ?? '', 'apps' => $c['apps'] ?? []]);
 }
 if ($op === 'trainer-board' && $_SERVER['REQUEST_METHOD'] === 'GET') {
-    // computed every 5 minutes by the cron from the trainer's records on GitHub (app/board.php); never written by a session
+    // Rebuild live when cached board is older than 30s so tapping Refresh (↻) immediately reflects finished steps
+    // instead of waiting up to 5 minutes for cron (board_tick uses non-blocking flock + SHA caching).
+    $st = @json_decode((string) @file_get_contents(ctl_var('trainer-board') . '/board-state.json'), true);
+    if (!is_array($st) || (time() - (int) ($st['at'] ?? 0)) >= 30) {
+        require_once __DIR__ . '/../app/board.php';
+        board_tick();
+    }
     $b = @json_decode((string) @file_get_contents(ctl_var('trainer-board') . '/board.json'), true);
     $st = @json_decode((string) @file_get_contents(ctl_var('trainer-board') . '/board-state.json'), true);
     $fire = @json_decode((string) @file_get_contents(ctl_var('fire-state.json')), true);   // written by routine.hohedoc.ir
