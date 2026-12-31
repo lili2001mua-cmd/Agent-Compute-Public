@@ -1,5 +1,5 @@
 {
-  "version": "20261231042046",
+  "version": "20261231043856",
   "files": {
     "app/ai-routing.php": "b91cca41d90039919a228624094d4f29642dc91a59518dee89a09b6b15b62942",
     "app/ai-vault.php": "1007ae7e6f0379e3f8ff2e9885425536fa0d7b7687f85a401657a295511ae3c2",
@@ -15,7 +15,7 @@
     "app/lib.php": "0fc8a3f88e68c44edaa0138efb2c929ba322dd89b97395aa5a20bc903832ce1d",
     "app/primary_anchor.php": "dbdefcc6d5fe2d4e193e7ef55abcd55b4a646f7cd4a42ab1a915a1bd08bd3403",
     "app/projects.php": "8e480f6faeca9f17a46cb36e677c8dd5f8d073f944359a4ac8a077e4448921f5",
-    "app/prompts.php": "cfbbf1e2788ba594d63ea664590769c1f424371faa250a2d8eb23cdc33e5679e",
+    "app/prompts.php": "761ef663a06c31e81e78701560c091eeab73c529f1ab34cfe4840d55517054c2",
     "app/reports.php": "3ab95d0a231c462a74cca3e5f87f3090ce0cfa2dace625f39d807e38439f14b6",
     "app/runner-auth.php": "73061cfc9d4cebc60b8daa06018c8b9c2cacd5ae93d8c644481f5f6d2adb8b10",
     "app/sessions.php": "eb4868486955dc6ab34255cae582a6f13047654435fec96be29412a26e50799f",
@@ -24,7 +24,7 @@
     "app/toggle.php": "dfcdb8a12a8a67041a22b9ab4f6da08a145adf6e40ce5f9f04e57441b4cf9983",
     "app/vault-sync.php": "6530b9d715891d5dc0bed118dac03ec49c16379d8559334bd5e26211245af95d",
     "public_html/.user.ini": "4c07d6086e6328825f4fc9eef918f111c4c2f8acb8cad19644002cb23f340cf8",
-    "public_html/api.php": "e7f70f344a84ca3de1db5e37447525a808fe062b7b8eae76ca2d38b67a5b33ef",
+    "public_html/api.php": "d3f2b66e0ead09afb7a907c3371aac03deb472d756616bfbca3dd852ae9afe7b",
     "public_html/index.php": "4fa8f7581553f6668fd73ae1a0f6baa8c208ad0ba03dc9ec6c230653649cfc85",
     "public_html/runner.php": "9bc0027c6ee564de305bfcd8b7908bc5cc3000a664072af19c5261dc7643c1b2",
     "public_html/status.php": "d84273b4bc592ef993f236b4e3a7e269efe35cc3d01fc671fd09c804ea4b4c37"

@@ -502,17 +502,28 @@ if ($op === 'session-command') {
 }
 
 if ($op === 'stage-prompt') {
-    // معماریِ پرامپت‌محور (اپ v128): تولیدِ پرامپتِ دقیق و آدرس‌دار برای هر پلهٔ هوش‌محور جهت کپی در کلیپ‌بورد
+    // معماریِ پرامپت‌محور (اپ v128/v129): خواندنِ زنده از Memory-Workflow/trainer-prompts/templates.json روی main (بی نیاز به آپدیتِ APK)
     require_once __DIR__ . '/../app/prompts.php';
     $in = json_decode($body, true) ?: [];
     $task = trim((string) ($in['task'] ?? ($_GET['task'] ?? '')));
     $stage = trim((string) ($in['stage'] ?? ($_GET['stage'] ?? '')));
     $titleHint = trim((string) ($in['title'] ?? ''));
-    if (!preg_match('/^b[0-9]{1,8}$/', $task)) out(400, ['ok' => false, 'error' => 'bad task']);
     if (!isset(CTL_PROMPT_STAGES[$stage])) out(400, ['ok' => false, 'error' => 'bad stage']);
-    $stRaw = gh_file("Memory-Workflow/intake-pool/state/telegram/{$task}/status.json");
-    $stObj = is_string($stRaw) ? (json_decode($stRaw, true) ?: []) : [];
-    out(200, ctl_build_stage_prompt($task, $stage, is_array($stObj) ? $stObj : [], $titleHint));
+    if ($stage !== 'daily_harvest' && !preg_match('/^b[0-9]{1,8}$/', $task)) out(400, ['ok' => false, 'error' => 'bad task']);
+    $stObj = [];
+    if ($stage !== 'daily_harvest') {
+        $stRaw = gh_file("Memory-Workflow/intake-pool/state/telegram/{$task}/status.json");
+        $dec = is_string($stRaw) ? json_decode($stRaw, true) : null;
+        if (is_array($dec)) $stObj = $dec;
+    }
+    $extra = [
+        'date'          => (string) ($in['date'] ?? ''),
+        'branch_index'  => (string) ($in['branch_index'] ?? ''),
+        'branch_title'  => (string) ($in['branch_title'] ?? ''),
+        'branch_target' => (string) ($in['branch_target'] ?? ''),
+        'branch_desc'   => (string) ($in['branch_desc'] ?? ''),
+    ];
+    out(200, ctl_build_stage_prompt($task !== '' ? $task : 'daily', $stage, $stObj, $titleHint, $extra));
 }
 
 if ($op === 'session-chat') {
