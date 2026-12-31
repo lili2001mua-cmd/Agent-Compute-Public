@@ -13,6 +13,9 @@ const TG_REPO_ALLOW = [
     '#^Memory-Workflow/intake-pool/state/telegram/b[0-9]{1,8}/host-[a-z0-9-]{1,40}\.json$#',
     '#^Memory-Workflow/nightly-pool/host/[0-9]{4}-[0-9]{2}-[0-9]{2}(/[a-z0-9-]{1,40})?\.json$#',
     '#^Memory-Workflow/close-package/pending-tg-purge\.json$#',
+    '#^Memory-Workflow/nightly-pool/pending-tg-deliver\.json$#',
+    '#^Memory-Workflow/nightly-pool/archive/b[0-9]{1,8}\.json$#',
+    '#^Memory-Workflow/nightly-pool/menu\.json$#',
 ];
 const TG_BEAT_EVERY_S = 3600;
 

@@ -33,4 +33,6 @@ return [
     'button_revoke_drive' => ['roles' => [], 'args' => ['key' => 'str:.{0,20}', 'permissions' => 'json'], 'retry' => true],
     // phase 12 — internal tick + admin: purge a closed bundle's own posts from allowlisted Trainer Telegram channels on Step 4 close
     'step4_purge_channel' => ['roles' => ['admin'], 'args' => ['key' => 'str:b[0-9]{1,8}'], 'retry' => false, 'tg' => true],
+    // phase 13 — internal tick + admin: Zero-Secret repo-native delivery (media + analysis + verify + archive + safe source purge + menu sync)
+    'repo_deliver'        => ['roles' => ['admin'], 'args' => ['key' => 'str:b[0-9]{1,8}', 'source_message_ids' => 'json', 'purge_source' => 'enum:0,1', 'sync_menu' => 'enum:0,1', 'requested_by' => 'str:.{0,80}'], 'retry' => false, 'tg' => true],
 ];

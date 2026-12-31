@@ -28,6 +28,7 @@ if (function_exists('tg_host_config_sync')) tg_host_config_sync(); // phase 8: c
 if (function_exists('tg_host_plan_tick')) tg_host_plan_tick(); // phase 8 (B1): enqueue the night's read-only plan at 03:07–03:30 Tehran
 if (function_exists('tg_host_pull_tick')) tg_host_pull_tick(); // phase 10 (B2): mode live ⇒ pull the planned bundles to Drive, one at a time
 if (function_exists('tg_button_intake_tick')) tg_button_intake_tick(); // phase 11: host-bridge one-button intake & delivery (zero private Actions)
+if (function_exists('tg_pending_deliver_repo_tick')) tg_pending_deliver_repo_tick(); // phase 13: Zero-Secret repo-native delivery queue
 
 // media dir: no listing (deploy refuses dot-files, so the tick writes it)
 $m = tg_dir(TG_BASE . '/public_html/m'); @chmod($m, 0755);
