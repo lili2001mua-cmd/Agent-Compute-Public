@@ -341,10 +341,17 @@ function r_session_command_fire_one(string $file, string $task): bool {
         }
         try {
             if ($isStep38) {
+                $alreadyAcked = !empty($q['acked']);
+                if (!$alreadyAcked) {
+                    $q['acked'] = true;
+                    @file_put_contents($file . '.tmp', json_encode($q, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+                    @rename($file . '.tmp', $file);
+                }
                 $step38Payload = [
                     'task' => $task,
                     'key' => $task,
                     'runbook' => $runbook,
+                    '_acked' => $alreadyAcked,
                     'instruction' => "گامِ ۳٫۸ (آزمونِ مسیریابیِ آینده و حضورِ فعالِ discipline-monitor) را برای بستهٔ {$task} اجرا کن و step38-routing-test.json را بساز.",
                 ];
                 $aiRes = rt_ai_fire_process('trainer.step38_routing', 'step38-routing', $runId, $step38Payload);

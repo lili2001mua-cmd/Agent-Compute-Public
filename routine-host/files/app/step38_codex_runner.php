@@ -294,6 +294,7 @@ function rt_step38_call_gemini(string $token, string $model, string $instruction
             'generationConfig' => [
                 'maxOutputTokens' => 8192,
                 'thinkingConfig' => ['thinkingLevel' => $thinking],
+                'responseMimeType' => 'application/json',
             ],
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $hdrs = [
@@ -308,8 +309,8 @@ function rt_step38_call_gemini(string $token, string $model, string $instruction
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 15,
-            CURLOPT_TIMEOUT => 75,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => 30,
             CURLOPT_POST => true,
             CURLOPT_HTTPHEADER => $hdrs,
             CURLOPT_POSTFIELDS => $reqBody,
@@ -321,16 +322,10 @@ function rt_step38_call_gemini(string $token, string $model, string $instruction
     };
 
     $usedModel = $model;
-    [$code, $respBody] = $doCall($usedModel, 'MEDIUM');
-    if ($code === 0) {
-        [$code, $respBody] = $doCall($usedModel, 'LOW');
-    }
+    [$code, $respBody] = $doCall($usedModel, 'LOW');
     if (($code === 503 || $code === 429 || $code === 0) && strtolower($usedModel) !== 'gemini-4-hydrogen') {
         $usedModel = 'gemini-4-hydrogen';
-        [$code, $respBody] = $doCall($usedModel, 'LOW');
-        if ($code === 0) {
-            [$code, $respBody] = $doCall($usedModel, 'MINIMAL');
-        }
+        [$code, $respBody] = $doCall($usedModel, 'MINIMAL');
     }
     $text = '';
     if ($code >= 200 && $code < 300) {
@@ -431,7 +426,9 @@ function rt_step38_codex_run(
         }
     }
 
-    $notify("📥 «{$task}» — فرمانِ گامِ ۳٫۸ توسطِ کدکس ({$model}) دریافت شد و در حالِ طراحی و آزمونِ مسیریابی است.");
+    if (empty($payload['_acked'])) {
+        $notify("📥 «{$task}» — فرمانِ گامِ ۳٫۸ توسطِ کدکس ({$model}) دریافت شد و در حالِ طراحی و آزمونِ مسیریابی است.");
+    }
 
     // 2) Load real holding context from main
     $reportMd = rt_nightly_gh_raw($repoFull, "Memory-Workflow/intake-pool/reports/{$task}.md", $ghFn) ?? '';
