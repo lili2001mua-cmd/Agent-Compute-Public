@@ -388,8 +388,42 @@ function tg_menu_build_pages(array $rows, array $tax, string $stamp = ''): array
     return $pages;
 }
 
-/** Sync Routine Trainer List (-1004295411611) menu via Bot API using repo state + newly archived bundle. */
+/** Resolve TELEGRAM_BOT_TOKEN from tg-host chain-secrets or sibling trainer.hohedoc.ir/secrets.php (cron only, same as routine-host & ops-host). */
+function tg_phase13_bot_token(): string {
+    $s = tg_chain_secrets();
+    if (!empty($s['TELEGRAM_BOT_TOKEN'])) return (string) $s['TELEGRAM_BOT_TOKEN'];
+    $parent = dirname((string) (realpath(TG_BASE) ?: TG_BASE));
+    foreach (['trainer.hohedoc.ir', 'trainer.hohe1.ir'] as $dom) {
+        $dir = $parent . '/' . $dom;
+        $files = [$dir . '/secrets.php'];
+        foreach (glob($dir . '/secrets-extra*.php') ?: [] as $x) $files[] = $x;
+        foreach (array_reverse($files) as $p) {
+            if (!@is_file($p)) continue;
+            $t = @include $p;
+            if (is_array($t) && !empty($t['TELEGRAM_BOT_TOKEN'])) return (string) $t['TELEGRAM_BOT_TOKEN'];
+        }
+    }
+    return '';
+}
+
+/** Direct Bot API call using tg_phase13_bot_token() (for Routine Trainer List menu sync). */
+function tg_phase13_bot_call(string $method, array $params): array {
+    $tok = tg_phase13_bot_token();
+    if ($tok === '') return ['ok' => false, 'description' => 'no bot token on host or sibling trainer'];
+    $ch = curl_init('https://api.telegram.org/bot' . $tok . '/' . $method);
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $params, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60]);
+    $body = curl_exec($ch);
+    curl_close($ch);
+    $r = is_string($body) ? json_decode($body, true) : null;
+    return is_array($r) ? $r : ['ok' => false, 'description' => 'bot api unreachable'];
+}
+
+/** Sync Routine Trainer List (-1004295411611) menu via Bot API using nightly-pool/index.json + newly archived bundle. */
 function tg_sync_trainer_menu(array $newRow, array $tax): array {
+    $tok = tg_phase13_bot_token();
+    if ($tok === '') {
+        return ['ok' => false, 'error' => 'no bot token on host or sibling trainer (menu.json left untouched)'];
+    }
     $menuRaw = tg_gh_raw(TG_MENU_STATE_PATH);
     $menuState = is_string($menuRaw) ? json_decode($menuRaw, true) : null;
     if (!is_array($menuState) || empty($menuState['chat_id'])) {
@@ -398,40 +432,34 @@ function tg_sync_trainer_menu(array $newRow, array $tax): array {
     $chatId = (int) $menuState['chat_id'];
     if ($chatId >= 0) return ['ok' => false, 'error' => 'invalid menu chat_id'];
 
-    $pcRaw = tg_gh_raw(TG_POOL_CONTENTS_PATH);
-    $pc = is_string($pcRaw) ? json_decode($pcRaw, true) : [];
     $niRaw = tg_gh_raw('Memory-Workflow/nightly-pool/index.json');
-    $ni = is_string($niRaw) ? json_decode($niRaw, true) : [];
+    $ni = is_string($niRaw) ? json_decode($niRaw, true) : null;
+    if (!is_array($ni) || !is_array($ni['items'] ?? null) || count($ni['items']) === 0) {
+        return ['ok' => false, 'error' => 'nightly-pool/index.json unreadable or empty (menu.json left untouched)'];
+    }
     $plainRaw = tg_gh_raw(TG_PLAIN_PATH);
     $plain = is_string($plainRaw) ? json_decode($plainRaw, true) : [];
     if (!is_array($plain)) $plain = [];
 
-    $idxByKey = [];
-    foreach ((array) ($ni['items'] ?? []) as $it) {
-        if (is_array($it) && !empty($it['key'])) $idxByKey[(string) $it['key']] = $it;
-    }
-
     $rowsByKey = [];
-    foreach ((array) ($pc['statuses'] ?? []) as $st) {
-        if (!is_array($st)) continue;
-        $k = (string) ($st['key'] ?? '');
-        if ($k === '' || ($st['status'] ?? '') === 'بسته‌شده' || empty($st['archive'])) continue;
-        $arc = is_array($st['archive']) ? $st['archive'] : [];
-        $idx = $idxByKey[$k] ?? [];
+    foreach ($ni['items'] as $idx) {
+        if (!is_array($idx)) continue;
+        $k = (string) ($idx['key'] ?? '');
+        if ($k === '' || ($idx['status'] ?? '') === 'بسته‌شده') continue;
         $rowsByKey[$k] = [
             'key' => $k,
-            'date' => (string) ($arc['date'] ?? $idx['date'] ?? ''),
-            'jalali' => (string) ($arc['jalali'] ?? $idx['jalali'] ?? ''),
-            'topic' => (string) ($arc['topic'] ?? $idx['topic'] ?? ''),
+            'date' => (string) ($idx['date'] ?? ''),
+            'jalali' => (string) ($idx['jalali'] ?? ''),
+            'topic' => (string) ($idx['topic'] ?? ''),
             'root' => $idx['root'] ?? null,
             'sub' => $idx['sub'] ?? null,
-            'plain' => (string) ($plain[$k] ?? ($idx['plain'] ?? '') ?: ($arc['topic'] ?? $idx['topic'] ?? '—')),
-            'archive_link' => (string) ($arc['link'] ?? $idx['archive_link'] ?? ''),
-            'status' => (string) ($st['status'] ?? ''),
-            'urgent' => !empty($st['urgent']),
+            'plain' => (string) ($plain[$k] ?? ($idx['plain'] ?? '') ?: ($idx['topic'] ?? '—')),
+            'archive_link' => (string) ($idx['archive_link'] ?? ''),
+            'status' => (string) ($idx['status'] ?? ''),
+            'urgent' => !empty($idx['urgent']),
         ];
     }
-    // Inject/update the newly archived bundle so menu updates immediately even before pool-contents.json is rebuilt
+    // Inject/update the newly archived bundle so menu updates immediately
     if (!empty($newRow['key'])) {
         $rowsByKey[(string) $newRow['key']] = $newRow;
     }
@@ -450,7 +478,7 @@ function tg_sync_trainer_menu(array $newRow, array $tax): array {
 
     $botCallSafe = function (string $method, array $params): array {
         for ($try = 0; $try < 5; $try++) {
-            $r = tg_bot_call($method, $params);
+            $r = tg_phase13_bot_call($method, $params);
             if (!empty($r['ok'])) return $r;
             $desc = (string) ($r['description'] ?? '');
             if (stripos($desc, 'message is not modified') !== false) return ['ok' => true, 'not_modified' => true];
@@ -510,31 +538,37 @@ function tg_sync_trainer_menu(array $newRow, array $tax): array {
         }
     }
 
-    $extra = array_slice($mids, count($order));
-    foreach ($extra as $emid) {
-        $botCallSafe('deleteMessage', ['chat_id' => $chatId, 'message_id' => $emid]);
-        unset($hashes[(string) $emid]);
+    if (empty($errors)) {
+        $extra = array_slice($mids, count($order));
+        foreach ($extra as $emid) {
+            $botCallSafe('deleteMessage', ['chat_id' => $chatId, 'message_id' => $emid]);
+            unset($hashes[(string) $emid]);
+        }
     }
 
-    $newState = [
-        'chat_id' => $chatId,
-        'messages' => $ids,
-        'pinned' => $menuState['pinned'] ?? ($ids['main'] ?? null),
-        'hashes' => $hashes,
-    ];
-    $put = tg_repo_put(
-        TG_MENU_STATE_PATH,
-        json_encode($newState, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n",
-        'tg-host: sync Routine Trainer List menu (' . (string) ($newRow['key'] ?? '') . ') [skip ci]',
-        'main'
-    );
+    $saved = false;
+    if (empty($errors)) {
+        $newState = [
+            'chat_id' => $chatId,
+            'messages' => $ids,
+            'pinned' => $menuState['pinned'] ?? ($ids['main'] ?? null),
+            'hashes' => $hashes,
+        ];
+        $put = tg_repo_put(
+            TG_MENU_STATE_PATH,
+            json_encode($newState, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n",
+            'tg-host: sync Routine Trainer List menu (' . (string) ($newRow['key'] ?? '') . ') [skip ci]',
+            'main'
+        );
+        $saved = (bool) ($put['ok'] ?? false);
+    }
     return [
         'ok' => empty($errors),
         'chat_id' => $chatId,
         'total_rows' => count($rows),
         'pages' => count($pages),
         'edited' => $edited,
-        'menu_json_saved' => (bool) ($put['ok'] ?? false),
+        'menu_json_saved' => $saved,
         'errors' => $errors,
     ];
 }
