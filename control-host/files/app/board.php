@@ -469,6 +469,18 @@ function board_build(): array {
             $by[$hk] = [];
         }
     }
+    $rlStates = board_ledger_states();
+    // Ensure bundles with a completed analyze/apply_mapping/step36/step38/step4 in Review Ledger also appear on the board
+    // (never promote pull/extract-only bundles — they belong in the Waiting Queue until Step 3 starts).
+    $step3PlusSteps = ['analyze', 'apply_mapping', 'step36', 'step38', 'step4'];
+    foreach ($rlStates as $rk => $rsDoc) {
+        $ls = (string) ($rsDoc['last_step'] ?? '');
+        if (!isset($by[$rk]) && preg_match('/^b[0-9]{1,8}$/', (string) $rk)
+            && in_array($ls, $step3PlusSteps, true)
+            && (($rsDoc['last_event'] ?? '') === 'done' || ($rsDoc['status'] ?? '') === 'done')) {
+            $by[$rk] = [];
+        }
+    }
     $topics = board_topics(array_values(array_unique(array_merge(array_keys($by), array_keys((array) board_read('extra.json', ['b8034' => 1]))))), $nidx, $plainMap, $pool);
     $about = function (string $k) use ($topics, $tax, $heads): array {
         $t = $topics[$k] ?? [];
@@ -480,14 +492,6 @@ function board_build(): array {
     };
     $s3runs = board_step3_runs();
     $s38map = board_step38_tests();
-    $rlStates = board_ledger_states();
-    // Ensure bundles with a completed analyze/step36/step38/step4 in Review Ledger also appear on the board
-    foreach ($rlStates as $rk => $rsDoc) {
-        if (!isset($by[$rk]) && preg_match('/^b[0-9]{1,8}$/', (string) $rk)
-            && (($rsDoc['last_event'] ?? '') === 'done' || ($rsDoc['status'] ?? '') === 'done')) {
-            $by[$rk] = [];
-        }
-    }
     $out = [];
     foreach ($by as $k => $es) {
         $ent = count(array_filter($es, fn($e) => !empty($e['entered_repo'])));
