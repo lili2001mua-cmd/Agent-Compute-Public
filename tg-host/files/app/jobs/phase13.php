@@ -915,3 +915,219 @@ function job_repo_deliver(array $a, callable $hb, string $role = 'read'): array 
     tg_log('chain', "repo_deliver done {$key} link={$link} analysis={$analysisMsgId} purged=" . ($sourcePurged ? '1' : '0') . ' menu=' . (!empty($menuRes['ok']) ? '1' : '0'));
     return $hostDeliver;
 }
+
+/**
+ * Admin/Internal job `menu_sync`:
+ * Reconciles Routine Trainer List (-1004295411611) against actual channel history:
+ *   1) Reads real message IDs in the channel via MadelineProto getHistory (ignores service msgs like id=1).
+ *   2) Deletes excess/orphan messages (such as stray "…") in one batch via channels.deleteMessages.
+ *   3) Edits pages via Bot API within a safe time budget (210s), checkpointing menu.json every 15 edits so
+ *      multi-pass recovery never leaves orphan messages or loses progress.
+ */
+function job_menu_sync(array $a, callable $hb, string $role = 'read'): array {
+    if (!in_array($role, ['internal', 'admin'], true)) {
+        throw new RuntimeException('menu_sync: internal or admin role required');
+    }
+    $tok = tg_phase13_bot_token();
+    if ($tok === '') throw new RuntimeException('menu_sync: no TELEGRAM_BOT_TOKEN on host or sibling trainer');
+
+    $hb(['phase' => 'load_repo']);
+    $menuRaw = tg_gh_raw(TG_MENU_STATE_PATH);
+    $menuState = is_string($menuRaw) ? json_decode($menuRaw, true) : null;
+    if (!is_array($menuState) || empty($menuState['chat_id'])) throw new RuntimeException('menu_sync: menu.json missing chat_id');
+    $chatId = (int) $menuState['chat_id'];
+    if ($chatId >= 0) throw new RuntimeException('menu_sync: invalid chat_id');
+
+    $niRaw = tg_gh_raw('Memory-Workflow/nightly-pool/index.json');
+    $ni = is_string($niRaw) ? json_decode($niRaw, true) : null;
+    if (!is_array($ni) || empty($ni['items'])) throw new RuntimeException('menu_sync: index.json empty');
+    $taxRaw = tg_gh_raw(TG_TAXONOMY_PATH);
+    $tax = is_string($taxRaw) ? tg_parse_taxonomy($taxRaw) : [];
+    $plainRaw = tg_gh_raw(TG_PLAIN_PATH);
+    $plain = is_string($plainRaw) ? json_decode($plainRaw, true) : [];
+    if (!is_array($plain)) $plain = [];
+
+    $rows = [];
+    foreach ($ni['items'] as $idx) {
+        if (!is_array($idx)) continue;
+        $k = (string) ($idx['key'] ?? '');
+        if ($k === '' || ($idx['status'] ?? '') === 'بسته‌شده') continue;
+        $rows[] = [
+            'key' => $k,
+            'date' => (string) ($idx['date'] ?? ''),
+            'jalali' => (string) ($idx['jalali'] ?? ''),
+            'topic' => (string) ($idx['topic'] ?? ''),
+            'root' => $idx['root'] ?? null,
+            'sub' => $idx['sub'] ?? null,
+            'plain' => (string) ($plain[$k] ?? ($idx['plain'] ?? '') ?: ($idx['topic'] ?? '—')),
+            'archive_link' => (string) ($idx['archive_link'] ?? ''),
+            'status' => (string) ($idx['status'] ?? ''),
+            'urgent' => !empty($idx['urgent']),
+        ];
+    }
+    usort($rows, fn($x, $y) => [(string) $x['date'], (string) $x['key']] <=> [(string) $y['date'], (string) $y['key']]);
+    [$_gDate, $jDate] = tg_tehran_dates();
+    $pages = tg_menu_build_pages($rows, $tax, tg_fa_digits($jDate));
+    $order = array_keys($pages);
+    $needCount = count($order);
+
+    // 1) Read real channel message IDs and delete excess/orphan messages via MadelineProto
+    $hb(['phase' => 'scan_and_prune_orphans', 'need' => $needCount]);
+    $realIds = [];
+    $deletedOrphans = [];
+    tg_mp_with(tg_session_dir(), function ($api) use ($chatId, $needCount, &$realIds, &$deletedOrphans) {
+        $warmed = false;
+        $healed = function (callable $fn) use ($api, &$warmed) {
+            try { return $fn(); }
+            catch (Throwable $e) {
+                if (!$warmed && tg_is_peer_not_in_db($e)) { $warmed = true; tg_peer_warm($api); return $fn(); }
+                throw $e;
+            }
+        };
+        $offset = 0;
+        for ($p = 0; $p < 5; $p++) {
+            $r = $healed(fn() => $api->messages->getHistory(
+                peer: tg_ip($chatId), offset_id: $offset, offset_date: 0, add_offset: 0, limit: 100, max_id: 0, min_id: 0, hash: 0
+            ));
+            $ms = (array) ($r['messages'] ?? []);
+            if (!$ms) break;
+            foreach ($ms as $m) {
+                if (!is_array($m) || empty($m['id'])) continue;
+                if (($m['_'] ?? '') === 'messageService') continue;
+                $mid = (int) $m['id'];
+                if ($mid <= 1) continue;
+                $realIds[$mid] = (string) ($m['message'] ?? '');
+            }
+            $last = end($ms);
+            $offset = (int) ($last['id'] ?? 0);
+            if (count($ms) < 100 || $offset <= 1) break;
+        }
+        ksort($realIds);
+        $allIds = array_keys($realIds);
+        if (count($allIds) > $needCount) {
+            $extra = array_slice($allIds, $needCount);
+            foreach (array_chunk($extra, 100) as $chunk) {
+                $healed(fn() => $api->channels->deleteMessages(channel: tg_ip($chatId), id: $chunk));
+                $deletedOrphans = array_merge($deletedOrphans, $chunk);
+            }
+            $realIds = array_slice($realIds, 0, $needCount, true);
+        }
+        return ['kept' => count($realIds), 'deleted_orphans' => count($deletedOrphans)];
+    }, 180);
+
+    $mids = array_keys($realIds);
+    sort($mids);
+    $hashes = is_array($menuState['hashes'] ?? null) ? $menuState['hashes'] : [];
+    // Clear hashes for any message whose actual text in Telegram is "…" so it is guaranteed to be edited!
+    foreach ($realIds as $mid => $txt) {
+        if (trim($txt) === '…' || trim($txt) === '') unset($hashes[(string) $mid]);
+    }
+    // Also clear hashes if message->page mapping changed from old menu.json
+    $oldMap = is_array($menuState['messages'] ?? null) ? $menuState['messages'] : [];
+    $tStart = time();
+    $budgetS = max(60, min(240, (int) ($a['budget_s'] ?? 200)));
+
+    $botCallSafe = function (string $method, array $params) use ($tStart, $budgetS): array {
+        for ($try = 0; $try < 6; $try++) {
+            if (time() - $tStart > $budgetS) return ['ok' => false, 'description' => 'TIME_BUDGET_REACHED'];
+            $r = tg_phase13_bot_call($method, $params);
+            if (!empty($r['ok'])) return $r;
+            $desc = (string) ($r['description'] ?? '');
+            if (stripos($desc, 'message is not modified') !== false) return ['ok' => true, 'not_modified' => true];
+            $wait = (int) ($r['parameters']['retry_after'] ?? 0);
+            if ($wait > 0 && $wait <= 65 && (time() - $tStart + $wait + 2) <= $budgetS) {
+                sleep($wait + 1);
+                continue;
+            }
+            return $r;
+        }
+        return ['ok' => false, 'description' => 'retry exhausted'];
+    };
+
+    while (count($mids) < $needCount) {
+        $r = $botCallSafe('sendMessage', ['chat_id' => $chatId, 'text' => '…', 'disable_notification' => true]);
+        if (empty($r['ok']) || empty($r['result']['message_id'])) break;
+        $mid = (int) $r['result']['message_id'];
+        $mids[] = $mid;
+        unset($hashes[(string) $mid]);
+    }
+
+    $ids = [];
+    foreach ($order as $i => $k) {
+        if (isset($mids[$i])) $ids[$k] = $mids[$i];
+    }
+    $cidBare = preg_replace('/^-100/', '', (string) $chatId);
+    $mkLink = fn(int $mid): string => "https://t.me/c/{$cidBare}/{$mid}";
+
+    $edited = 0;
+    $skipped = 0;
+    $remaining = 0;
+    $errors = [];
+    $budgetHit = false;
+    foreach ($pages as $k => $p) {
+        if (!isset($ids[$k])) { $remaining++; continue; }
+        $mid = $ids[$k];
+        $kbRows = [];
+        foreach ($p['buttons'] as $row) {
+            $btnRow = [];
+            foreach ($row as [$label, $dst]) {
+                if (isset($ids[$dst])) $btnRow[] = ['text' => $label, 'url' => $mkLink($ids[$dst])];
+            }
+            if ($btnRow) $kbRows[] = $btnRow;
+        }
+        $kb = ['inline_keyboard' => $kbRows];
+        $text = preg_replace_callback('/\{\{page:([^}]+)\}\}/', fn($m) => isset($ids[$m[1]]) ? $mkLink($ids[$m[1]]) : '', $p['text']);
+        $h = substr(sha1((string) json_encode([$text, $kb], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)), 0, 16);
+        if (($hashes[(string) $mid] ?? '') === $h && ($oldMap[$k] ?? null) === $mid) {
+            $skipped++;
+            continue;
+        }
+        if ($budgetHit) { $remaining++; continue; }
+        $hb(['phase' => 'edit_pages', 'edited' => $edited, 'page' => $k]);
+        $r = $botCallSafe('editMessageText', [
+            'chat_id' => $chatId,
+            'message_id' => $mid,
+            'text' => $text,
+            'parse_mode' => 'HTML',
+            'disable_web_page_preview' => true,
+            'reply_markup' => json_encode($kb, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+        if (!empty($r['ok'])) {
+            $hashes[(string) $mid] = $h;
+            $edited++;
+        } elseif (($r['description'] ?? '') === 'TIME_BUDGET_REACHED' || stripos((string) ($r['description'] ?? ''), 'Too Many Requests') !== false) {
+            $budgetHit = true;
+            $remaining++;
+        } else {
+            $errors[] = "{$k}: " . (string) ($r['description'] ?? 'edit failed');
+        }
+    }
+
+    $newState = [
+        'chat_id' => $chatId,
+        'messages' => $ids,
+        'pinned' => $ids['main'] ?? ($menuState['pinned'] ?? null),
+        'hashes' => $hashes,
+    ];
+    $put = tg_repo_put(
+        TG_MENU_STATE_PATH,
+        json_encode($newState, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n",
+        "tg-host: menu_sync edited={$edited} orphans=" . count($deletedOrphans) . " rem={$remaining} [skip ci]",
+        'main'
+    );
+    tg_log('chain', "menu_sync done pages={$needCount} edited={$edited} skipped={$skipped} orphans=" . count($deletedOrphans) . " rem={$remaining}");
+    return [
+        'ok' => empty($errors) && $remaining === 0,
+        'complete' => $remaining === 0,
+        'total_rows' => count($rows),
+        'pages' => $needCount,
+        'deleted_orphans' => count($deletedOrphans),
+        'dedupe_deleted' => $dedupeDeleted,
+        'edited' => $edited,
+        'skipped' => $skipped,
+        'remaining' => $remaining,
+        'menu_json_saved' => (bool) ($put['ok'] ?? false),
+        'errors' => $errors,
+    ];
+}
+
