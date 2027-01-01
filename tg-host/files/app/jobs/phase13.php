@@ -973,9 +973,20 @@ function job_menu_sync(array $a, callable $hb, string $role = 'read'): array {
 
     // 1) Read real channel message IDs and delete excess/orphan messages via MadelineProto
     $hb(['phase' => 'scan_and_prune_orphans', 'need' => $needCount]);
+    $dedupeKey = trim((string) ($a['dedupe_key'] ?? ''));
+    $dedupeKeep = [];
+    if ($dedupeKey !== '' && preg_match('/^b[0-9]{1,8}$/', $dedupeKey)) {
+        $arcRaw = tg_gh_raw("Memory-Workflow/nightly-pool/archive/{$dedupeKey}.json");
+        $arc = is_string($arcRaw) ? json_decode($arcRaw, true) : null;
+        if (is_array($arc)) {
+            foreach ((array) ($arc['message_ids'] ?? []) as $x) if ((int) $x > 0) $dedupeKeep[(int) $x] = true;
+            if (!empty($arc['analysis_message_id'])) $dedupeKeep[(int) $arc['analysis_message_id']] = true;
+        }
+    }
+    $dedupeDeleted = [];
     $realIds = [];
     $deletedOrphans = [];
-    tg_mp_with(tg_session_dir(), function ($api) use ($chatId, $needCount, &$realIds, &$deletedOrphans) {
+    tg_mp_with(tg_session_dir(), function ($api) use ($chatId, $needCount, $dedupeKey, $dedupeKeep, &$realIds, &$deletedOrphans, &$dedupeDeleted) {
         $warmed = false;
         $healed = function (callable $fn) use ($api, &$warmed) {
             try { return $fn(); }
@@ -984,6 +995,29 @@ function job_menu_sync(array $a, callable $hb, string $role = 'read'): array {
                 throw $e;
             }
         };
+        if ($dedupeKey !== '' && !empty($dedupeKeep)) {
+            $archChat = tg_button_archive_chat();
+            if ($archChat) {
+                $hr = $healed(fn() => $api->messages->getHistory(
+                    peer: tg_ip($archChat), offset_id: 0, offset_date: 0, add_offset: 0, limit: 100, max_id: 0, min_id: 0, hash: 0
+                ));
+                $dups = [];
+                foreach ((array) ($hr['messages'] ?? []) as $m) {
+                    if (!is_array($m) || empty($m['id'])) continue;
+                    $mid = (int) $m['id'];
+                    if (isset($dedupeKeep[$mid])) continue;
+                    $txt = trim((string) ($m['message'] ?? ''));
+                    $firstLine = trim(explode("\n", $txt, 2)[0] ?? '');
+                    if (preg_match('/^📦\s*' . preg_quote($dedupeKey, '/') . '\b/u', $firstLine) || str_contains($txt . ' ', "تحلیلِ کاملِ {$dedupeKey} ")) {
+                        $dups[] = $mid;
+                    }
+                }
+                if ($dups) {
+                    $healed(fn() => $api->channels->deleteMessages(channel: tg_ip($archChat), id: $dups));
+                    $dedupeDeleted = $dups;
+                }
+            }
+        }
         $offset = 0;
         for ($p = 0; $p < 5; $p++) {
             $r = $healed(fn() => $api->messages->getHistory(
